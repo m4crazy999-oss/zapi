@@ -8,6 +8,7 @@ class ZapiTextField extends StatefulWidget {
     this.hint,
     this.prefixIcon,
     this.prefixText,
+    this.suffixIcon,
     this.validator,
     this.keyboardType,
     this.textInputAction,
@@ -25,6 +26,7 @@ class ZapiTextField extends StatefulWidget {
   final String? hint;
   final IconData? prefixIcon;
   final String? prefixText;
+  final Widget? suffixIcon;
   final String? Function(String?)? validator;
   final TextInputType? keyboardType;
   final TextInputAction? textInputAction;
@@ -78,7 +80,7 @@ class _ZapiTextFieldState extends State<ZapiTextField> {
                 ),
                 tooltip: _obscured ? 'Mostrar senha' : 'Ocultar senha',
               )
-            : null,
+            : widget.suffixIcon,
       ),
     );
   }

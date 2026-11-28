@@ -197,7 +197,7 @@ class _ChatZapinhoSheetState extends ConsumerState<_ChatZapinhoSheet> {
                   ZapiMascot(
                     size: 40,
                     mood: _loading
-                        ? ZapiMascotMood.thinking
+                        ? ZapiMascotMood.waiting
                         : (_error != null
                             ? ZapiMascotMood.waiting
                             : ZapiMascotMood.excited),
