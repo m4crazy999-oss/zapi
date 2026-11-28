@@ -356,7 +356,7 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.darkSurface2Fallback,
+        fillColor: AppColors.darkSurfaceAlt,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.lg,
           vertical: 14,
@@ -492,10 +492,6 @@ class AppTheme {
       ),
     );
   }
-}
-
-extension _AppColorsDarkSurfaceExt on AppColors {
-  static const Color darkSurface2Fallback = AppColors.darkSurfaceAlt;
 }
 
 class _ZapiSlideFadeTransitionBuilder extends PageTransitionsBuilder {

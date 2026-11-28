@@ -35,7 +35,9 @@ EXCLUDE_FILES = {
 README_CONTENT = """Zapi Android — Pacote pronto para GitHub Actions -> APK
 
 Como gerar seu APK no GitHub:
-1. Extraia TODO o conteudo deste ZIP na raiz do seu repositorio GitHub
+1. Antes de extrair sobre um repositorio ja existente, remova as pastas antigas
+   `lib/` e `test/` (para nao sobrar arquivos removidos de etapas anteriores) e
+   extraia TODO o conteudo deste ZIP na raiz do seu repositorio GitHub
    (a pasta .github/workflows/build-apk.yml precisa ficar na raiz).
 2. No repositorio do GitHub:
    - Settings > Secrets and variables > Actions: cadastre os 5 Secrets
@@ -119,7 +121,7 @@ def build_zip(version_tag: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Empacotar projeto Zapi em ZIP para GitHub Actions")
-    parser.add_argument("--version", default="etapa-9", help="Identificador da versão (ex.: etapa-9)")
+    parser.add_argument("--version", default="etapa-10", help="Identificador da versão (ex.: etapa-10)")
     args = parser.parse_args()
     build_zip(args.version)
 

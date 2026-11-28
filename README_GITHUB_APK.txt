@@ -1,7 +1,9 @@
 Zapi Android — Pacote pronto para GitHub Actions -> APK
 
 Como gerar seu APK no GitHub:
-1. Extraia TODO o conteudo deste ZIP na raiz do seu repositorio GitHub
+1. Antes de extrair sobre um repositorio ja existente, remova as pastas antigas
+   `lib/` e `test/` (para nao sobrar arquivos removidos de etapas anteriores) e
+   extraia TODO o conteudo deste ZIP na raiz do seu repositorio GitHub
    (a pasta .github/workflows/build-apk.yml precisa ficar na raiz).
 2. No repositorio do GitHub:
    - Settings > Secrets and variables > Actions: cadastre os 5 Secrets
