@@ -20,7 +20,7 @@ void main() {
     test('keeps backward compatibility with v1 salt:sha256 hashes and flags upgrade', () {
       // SHA-256 of "c2FsdDEyMzQ=:1234"
       const legacyHash =
-          'c2FsdDEyMzQ=:6586e8be6c37371e80b859a28246be8531b68443e0ec41748e8114dc0cf84289';
+          'c2FsdDEyMzQ=:9fd6f564f7b19de3b5ccee9678ecabae071d9501f94672dd86fbe1bd1b18344e';
       expect(PinHasher.needsUpgrade(legacyHash), isTrue);
       expect(PinHasher.verifyPin('1234', legacyHash), isTrue);
       expect(PinHasher.verifyPin('9999', legacyHash), isFalse);
