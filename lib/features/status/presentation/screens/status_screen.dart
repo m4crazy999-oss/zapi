@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../../core/services/chat_preferences_service.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -129,7 +128,7 @@ class StatusScreen extends ConsumerWidget {
                       );
                 },
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppSpacing.sm),
             ],
           ),
         );
@@ -143,85 +142,191 @@ class StatusScreen extends ConsumerWidget {
     final myStatuses = ref.watch(myStatusesProvider);
     final groupsAsync = ref.watch(unifiedStatusGroupsProvider);
     final prefs = ref.watch(chatPreferencesProvider);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final secondaryText =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final accentColor = Theme.of(context).colorScheme.primary;
+    final secondaryText = AppColors.textSecondary(context);
+    final borderColor = AppColors.border(context);
+    final accentColor = AppColors.accentOf(context);
 
     final displayName = profile?.displayName ?? 'Meu status';
     final myLatest = myStatuses.isNotEmpty ? myStatuses.last : null;
+    final groups = groupsAsync.value ?? const <ContactStatusGroup>[];
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Status'),
+        title: const Text(
+          'Status',
+          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+        ),
         actions: [
           IconButton(
-            tooltip: 'Privacidade do status',
-            onPressed: () => _openPrivacy(context),
-            icon: const Icon(Icons.lock_rounded),
-          ),
-          IconButton(
-            tooltip: 'Configurações',
-            onPressed: () => context.push('/settings'),
-            icon: const Icon(Icons.settings_rounded),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: () => context.push('/profile'),
-              child: ZapiAvatar(
-                displayName: profile?.displayName ?? 'Você',
-                photoBase64: profile?.photoBase64,
-                photoUrl: profile?.photoUrl,
-                radius: 17,
-              ),
-            ),
+            tooltip: 'Novo status',
+            onPressed: () => _openCreateStatus(context),
+            icon: const Icon(Icons.add_rounded),
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'status_create_fab',
-        onPressed: () => _openCreateStatus(context),
-        backgroundColor: accentColor,
-        foregroundColor: Colors.white,
-        tooltip: 'Novo status',
-        icon: const Icon(Icons.add_rounded),
-        label: const Text(
-          'Novo status',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-      ),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 92),
+        padding: const EdgeInsets.only(bottom: AppSpacing.xl),
         children: [
+          // Barra horizontal no topo (Meu status + contatos ativos)
+          SizedBox(
+            height: 112,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+                vertical: AppSpacing.sm,
+              ),
+              itemCount: 1 + groups.length,
+              separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.md),
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return SizedBox(
+                    width: 68,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(AppRadii.field),
+                      onTap: () => _openMyStatuses(
+                        context,
+                        displayName: displayName,
+                        username: profile?.username ?? '',
+                        photoBase64: profile?.photoBase64,
+                        myStatuses: myStatuses,
+                        uid: profile?.uid ?? '',
+                      ),
+                      onLongPress: () => _openCreateStatus(context),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              _StatusRingAvatar(
+                                displayName: displayName,
+                                photoBase64: profile?.photoBase64,
+                                photoUrl: profile?.photoUrl,
+                                segmentsViewed: [
+                                  for (var i = 0; i < myStatuses.length; i++)
+                                    false,
+                                ],
+                                accentColor: accentColor,
+                                avatarRadius: 24,
+                              ),
+                              if (myStatuses.isEmpty)
+                                Positioned(
+                                  right: -2,
+                                  bottom: -2,
+                                  child: Container(
+                                    width: 22,
+                                    height: 22,
+                                    decoration: BoxDecoration(
+                                      color: accentColor,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: AppColors.background(context),
+                                        width: 2,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      Icons.add_rounded,
+                                      size: 14,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onPrimary,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpacing.xs),
+                          Text(
+                            'Meu status',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w400,
+                              color: AppColors.textPrimary(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                final group = groups[index - 1];
+                return SizedBox(
+                  width: 68,
+                  child: Opacity(
+                    opacity: group.isMuted ? 0.55 : 1.0,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(AppRadii.field),
+                      onTap: () => _openContactStatuses(
+                        context,
+                        groups: groups,
+                        initialIndex: index - 1,
+                      ),
+                      onLongPress: () => _showMuteSheet(context, ref, group),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _StatusRingAvatar(
+                            displayName: group.displayName,
+                            photoBase64: group.photoBase64,
+                            segmentsViewed: [
+                              for (final s in group.statuses)
+                                group.isMuted || prefs.isStatusViewed(s.id),
+                            ],
+                            accentColor: accentColor,
+                            avatarRadius: 24,
+                          ),
+                          const SizedBox(height: AppSpacing.xs),
+                          Text(
+                            group.displayName.split(' ').first,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w400,
+                              color: AppColors.textPrimary(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Divider(height: 1, color: borderColor),
+
+          // Linha do Meu status + atalho de privacidade
           ListTile(
             contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 6,
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.xs,
             ),
-            leading: _StatusRingAvatar(
-              displayName: displayName,
-              photoBase64: profile?.photoBase64,
-              photoUrl: profile?.photoUrl,
-              segmentsViewed: [
-                for (var i = 0; i < myStatuses.length; i++) false,
-              ],
-              accentColor: accentColor,
-            ),
-            title: const Text(
-              'Meu status',
-              style: TextStyle(fontWeight: FontWeight.w700),
+            title: Text(
+              myLatest != null
+                  ? '${myStatuses.length} status ${myStatuses.length == 1 ? 'ativo' : 'ativos'}'
+                  : 'Nenhum status ativo',
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
             ),
             subtitle: Text(
               myLatest != null
-                  ? '${myStatuses.length} ativo${myStatuses.length == 1 ? '' : 's'} · ${_formatUpdatedTime(myLatest.createdAt)}'
-                  : 'Toque para publicar texto, foto ou vídeo',
-              style: TextStyle(color: secondaryText),
+                  ? 'Atualizado ${_formatUpdatedTime(myLatest.createdAt)}'
+                  : 'Toque em + para publicar texto, foto ou vídeo',
+              style: TextStyle(fontSize: 12, color: secondaryText),
             ),
-            trailing: myStatuses.isNotEmpty
-                ? const Icon(Icons.chevron_right_rounded)
-                : null,
+            trailing: TextButton(
+              onPressed: () => _openPrivacy(context),
+              child: const Text('Privacidade'),
+            ),
             onTap: () => _openMyStatuses(
               context,
               displayName: displayName,
@@ -231,33 +336,51 @@ class StatusScreen extends ConsumerWidget {
               uid: profile?.uid ?? '',
             ),
           ),
-          const SizedBox(height: 8),
+          Divider(height: 1, color: borderColor),
+
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.lg,
+              AppSpacing.lg,
+              AppSpacing.sm,
+            ),
+            child: Text(
+              'Atualizações',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: secondaryText,
+              ),
+            ),
+          ),
+
           groupsAsync.when(
             loading: () => const Padding(
-              padding: EdgeInsets.only(top: 12),
+              padding: EdgeInsets.only(top: AppSpacing.sm),
               child: ZapiListSkeleton(showTimestamp: false, itemCount: 4),
             ),
-            error: (_, __) => Padding(
-              padding: const EdgeInsets.all(24),
+            error: (_, __) => const Padding(
+              padding: EdgeInsets.all(AppSpacing.xl),
               child: Center(
                 child: ZapiMascotWithBubble(
                   mood: ZapiMascotMood.waiting,
-                  mascotSize: 90,
+                  mascotSize: 88,
                   message: 'Ops! Não consegui carregar os status agora.',
                 ),
               ),
             ),
-            data: (groups) {
-              if (groups.isEmpty) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 32,
-                    vertical: 48,
+            data: (items) {
+              if (items.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xl,
+                    vertical: 40,
                   ),
                   child: Center(
                     child: ZapiMascotWithBubble(
                       mood: ZapiMascotMood.resting,
-                      mascotSize: 102,
+                      mascotSize: 96,
                       message:
                           'Tudo tranquilo! Quando seus contatos postarem um status, ele aparece aqui por 24h.',
                     ),
@@ -268,32 +391,33 @@ class StatusScreen extends ConsumerWidget {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (var i = 0; i < groups.length; i++)
+                  for (var i = 0; i < items.length; i++) ...[
                     Opacity(
-                      opacity: groups[i].isMuted ? 0.62 : 1.0,
+                      opacity: items[i].isMuted ? 0.6 : 1.0,
                       child: _StatusContactTile(
-                        group: groups[i],
+                        group: items[i],
                         segmentsViewed: [
-                          for (final s in groups[i].statuses)
-                            groups[i].isMuted || prefs.isStatusViewed(s.id),
+                          for (final s in items[i].statuses)
+                            items[i].isMuted || prefs.isStatusViewed(s.id),
                         ],
                         accentColor: accentColor,
-                        timeLabel: _formatUpdatedTime(
-                          groups[i].latest.createdAt,
-                        ),
+                        timeLabel: _formatUpdatedTime(items[i].latest.createdAt),
                         secondaryText: secondaryText,
                         onTap: () => _openContactStatuses(
                           context,
-                          groups: groups,
+                          groups: items,
                           initialIndex: i,
                         ),
                         onLongPress: () => _showMuteSheet(
                           context,
                           ref,
-                          groups[i],
+                          items[i],
                         ),
                       ),
                     ),
+                    if (i < items.length - 1)
+                      Divider(indent: 84, height: 1, color: borderColor),
+                  ],
                 ],
               );
             },
@@ -327,7 +451,10 @@ class _StatusContactTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final count = group.statuses.length;
     return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.xs,
+      ),
       leading: _StatusRingAvatar(
         displayName: group.displayName,
         photoBase64: group.photoBase64,
@@ -338,13 +465,13 @@ class _StatusContactTile extends StatelessWidget {
         group.displayName,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontWeight: FontWeight.w600),
+        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
       ),
       subtitle: Text(
         count > 1 ? '$count atualizações · $timeLabel' : timeLabel,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 13, color: secondaryText),
+        style: TextStyle(fontSize: 12, color: secondaryText),
       ),
       trailing: group.isMuted
           ? Icon(
@@ -366,6 +493,7 @@ class _StatusRingAvatar extends StatelessWidget {
     this.photoUrl,
     required this.segmentsViewed,
     required this.accentColor,
+    this.avatarRadius = 24,
   });
 
   final String displayName;
@@ -373,21 +501,25 @@ class _StatusRingAvatar extends StatelessWidget {
   final String? photoUrl;
   final List<bool> segmentsViewed;
   final Color accentColor;
+  final double avatarRadius;
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final avatar = ZapiAvatar(
       displayName: displayName,
       photoBase64: photoBase64,
       photoUrl: photoUrl,
-      radius: 24,
+      radius: avatarRadius,
     );
 
-    if (segmentsViewed.isEmpty) return avatar;
+    if (segmentsViewed.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(4.5),
+        child: avatar,
+      );
+    }
 
-    final viewedColor =
-        isDark ? AppColors.darkBorder : const Color(0xFFB7C4BF);
+    final viewedColor = AppColors.border(context);
 
     return CustomPaint(
       painter: _StatusSegmentedRingPainter(

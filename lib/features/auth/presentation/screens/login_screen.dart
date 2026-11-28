@@ -61,15 +61,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final secondaryText =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final secondaryText = AppColors.textSecondary(context);
+    final errorColor = Theme.of(context).colorScheme.error;
 
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+            padding: const EdgeInsets.all(AppSpacing.xl),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: Form(
@@ -80,55 +79,59 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     const Center(
                       child: ZapiMascotWithBubble(
                         mood: ZapiMascotMood.happy,
-                        mascotSize: 92,
+                        mascotSize: 88,
                         message: 'Bem-vindo de volta! Bom te ver no Zapi.',
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
+                    const SizedBox(height: AppSpacing.sm),
+                    const Text(
                       AppConstants.appName,
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.6,
-                          ),
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: AppSpacing.xs),
                     Text(
                       AppConstants.appTagline,
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: secondaryText,
-                          ),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w400,
+                        color: secondaryText,
+                      ),
                     ),
-                    const SizedBox(height: 36),
+                    const SizedBox(height: AppSpacing.xl),
                     Text(
                       'Entrar na sua conta',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: secondaryText,
+                      ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: AppSpacing.md),
                     if (_errorMessage != null) ...[
                       Container(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.all(AppSpacing.md),
                         decoration: BoxDecoration(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .error
-                              .withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(12),
+                          color: errorColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(AppRadii.field),
+                          border: Border.all(
+                            color: errorColor.withValues(alpha: 0.35),
+                          ),
                         ),
                         child: Text(
                           _errorMessage!,
                           style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w500,
+                            color: errorColor,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: AppSpacing.md),
                     ],
                     ZapiTextField(
                       controller: _emailController,
@@ -141,7 +144,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       validator: Validators.validateEmail,
                       autofillHints: const [AutofillHints.email],
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: AppSpacing.md),
                     ZapiTextField(
                       controller: _passwordController,
                       label: 'Senha',
@@ -162,21 +165,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         child: const Text('Esqueci a senha'),
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: AppSpacing.sm),
                     FilledButton(
                       onPressed: _submitting ? null : _submit,
                       child: _submitting
-                          ? const SizedBox(
+                          ? SizedBox(
                               width: 22,
                               height: 22,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2.5,
-                                color: Colors.white,
+                                color: Theme.of(context).colorScheme.onPrimary,
                               ),
                             )
                           : const Text('Entrar'),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: AppSpacing.xl),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [

@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../features/assistant/presentation/screens/zapinho_chat_screen.dart';
 import '../../features/auth/presentation/providers/auth_providers.dart';
 import '../../features/auth/presentation/screens/forgot_password_screen.dart';
 import '../../features/auth/presentation/screens/login_screen.dart';
@@ -14,9 +13,9 @@ import '../../features/chats/presentation/screens/chats_list_screen.dart';
 import '../../features/contacts/presentation/screens/add_contact_screen.dart';
 import '../../features/contacts/presentation/screens/contacts_screen.dart';
 import '../../features/home/presentation/screens/home_shell_screen.dart';
+import '../../features/me/presentation/screens/me_screen.dart';
+import '../../features/me/presentation/screens/notifications_settings_screen.dart';
 import '../../features/profile/presentation/screens/peer_profile_screen.dart';
-import '../../features/profile/presentation/screens/profile_screen.dart';
-import '../../features/settings/presentation/screens/settings_screen.dart';
 import '../../features/status/presentation/screens/status_screen.dart';
 import '../../features/stickers/presentation/screens/create_sticker_screen.dart';
 import '../services/notification_service.dart';
@@ -57,6 +56,9 @@ CustomTransitionPage<void> _buildSmoothPage(
     reverseTransitionDuration: const Duration(milliseconds: 190),
     child: child,
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        return child;
+      }
       final curved = CurvedAnimation(
         parent: animation,
         curve: Curves.easeOutCubic,
@@ -66,7 +68,7 @@ CustomTransitionPage<void> _buildSmoothPage(
         opacity: curved,
         child: SlideTransition(
           position: Tween<Offset>(
-            begin: const Offset(0.04, 0),
+            begin: const Offset(0.08, 0),
             end: Offset.zero,
           ).animate(curved),
           child: child,
@@ -179,7 +181,23 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               ),
             ],
           ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/me',
+                builder: (context, state) => const MeScreen(),
+              ),
+            ],
+          ),
         ],
+      ),
+      GoRoute(
+        path: '/me/notifications',
+        parentNavigatorKey: rootNavigatorKey,
+        pageBuilder: (context, state) => _buildSmoothPage(
+          state,
+          const NotificationsSettingsScreen(),
+        ),
       ),
       GoRoute(
         path: '/chats/:chatId',
@@ -214,28 +232,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
-        path: '/profile',
-        parentNavigatorKey: rootNavigatorKey,
-        pageBuilder: (context, state) =>
-            _buildSmoothPage(state, const ProfileScreen()),
-      ),
-      GoRoute(
-        path: '/settings',
-        parentNavigatorKey: rootNavigatorKey,
-        pageBuilder: (context, state) =>
-            _buildSmoothPage(state, const SettingsScreen()),
-      ),
-      GoRoute(
         path: '/stickers/create',
         parentNavigatorKey: rootNavigatorKey,
         pageBuilder: (context, state) =>
             _buildSmoothPage(state, const CreateStickerScreen()),
-      ),
-      GoRoute(
-        path: '/zapinho',
-        parentNavigatorKey: rootNavigatorKey,
-        pageBuilder: (context, state) =>
-            _buildSmoothPage(state, const ZapinhoChatScreen()),
       ),
     ],
   );
@@ -271,8 +271,8 @@ class _SessionLoadingScreen extends StatelessWidget {
             Text(
               'Zapi',
               style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.6,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.4,
                   ),
             ),
             const SizedBox(height: 20),

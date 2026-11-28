@@ -12,7 +12,7 @@ import 'app_colors.dart';
 class AppearanceState {
   const AppearanceState({
     this.themeMode = ThemeMode.system,
-    this.wallpaperId = 'default_pattern',
+    this.wallpaperId = 'minimal_solid',
     this.accentId = 'esmeralda',
   });
 

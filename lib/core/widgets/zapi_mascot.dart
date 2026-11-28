@@ -14,8 +14,8 @@ enum ZapiMascotMood {
   excited,
 }
 
-/// Mascote oficial do Zapi (**Zapinho**) em formato de nuvem-conversa esmeralda
-/// sem bordas, com o "Z" da marca, braços e pernas pretos cartunescos e gestos em 60fps.
+/// Mascote oficial do Zapi em formato de balão de conversa com perninha à esquerda,
+/// dois tons chapados de esmeralda, olhos ovais expressivos, boca curva e "Z" sutil.
 class ZapiMascot extends StatefulWidget {
   const ZapiMascot({
     super.key,
@@ -35,660 +35,446 @@ class ZapiMascot extends StatefulWidget {
 }
 
 class _ZapiMascotState extends State<ZapiMascot>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _controller;
-  double _tapScale = 1.0;
+    with TickerProviderStateMixin {
+  AnimationController? _breatheController;
+  AnimationController? _blinkController;
+  AnimationController? _entranceController;
+  AnimationController? _tapController;
+
+  Timer? _blinkTimer;
+  Timer? _gazeResetTimer;
+  Offset _gazeTarget = Offset.zero;
+
+  static const Color _bodyGreen = Color(0xFF00A884);
+  static const Color _shadowGreen = Color(0xFF00876A);
+
+  bool get _reduceMotion =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  Duration get _breatheDuration => widget.mood == ZapiMascotMood.resting
+      ? const Duration(milliseconds: 5200)
+      : const Duration(milliseconds: 3200);
 
   @override
   void initState() {
     super.initState();
-    if (widget.animate && widget.mood != ZapiMascotMood.resting) {
-      _startAnimation();
-    }
-  }
-
-  void _startAnimation() {
-    _controller ??= AnimationController(
+    _entranceController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 7200),
-    )..repeat();
+      duration: const Duration(milliseconds: 360),
+    );
+    _tapController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 340),
+    );
+    _blinkController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 120),
+    );
   }
 
-  void _stopAnimation() {
-    _controller?.dispose();
-    _controller = null;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncControllers();
   }
 
   @override
   void didUpdateWidget(covariant ZapiMascot oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final shouldAnimate = widget.animate && widget.mood != ZapiMascotMood.resting;
-    if (shouldAnimate && _controller == null) {
-      _startAnimation();
-    } else if (!shouldAnimate && _controller != null) {
-      _stopAnimation();
+    if (oldWidget.mood != widget.mood || oldWidget.animate != widget.animate) {
+      _syncControllers();
     }
   }
 
-  @override
-  void dispose() {
-    _stopAnimation();
-    super.dispose();
+  void _syncControllers() {
+    final shouldAnimate = widget.animate && !_reduceMotion;
+
+    if (shouldAnimate) {
+      if (_entranceController != null &&
+          _entranceController!.status == AnimationStatus.dismissed) {
+        _entranceController!.forward();
+      }
+
+      if (_breatheController == null) {
+        _breatheController = AnimationController(
+          vsync: this,
+          duration: _breatheDuration,
+        )..repeat();
+      } else {
+        if (_breatheController!.duration != _breatheDuration) {
+          _breatheController!.duration = _breatheDuration;
+        }
+        if (!_breatheController!.isAnimating) {
+          _breatheController!.repeat();
+        }
+      }
+
+      if (widget.mood != ZapiMascotMood.resting) {
+        _scheduleNextBlink();
+      } else {
+        _blinkTimer?.cancel();
+      }
+    } else {
+      _entranceController?.value = 1.0;
+      _breatheController?.stop();
+      _blinkTimer?.cancel();
+    }
+  }
+
+  void _scheduleNextBlink() {
+    if (_blinkTimer?.isActive ?? false) return;
+    _blinkTimer = Timer(const Duration(milliseconds: 3600), () async {
+      if (!mounted || !widget.animate || _reduceMotion) return;
+      if (widget.mood != ZapiMascotMood.resting && _blinkController != null) {
+        try {
+          await _blinkController!.forward();
+          if (!mounted) return;
+          await _blinkController!.reverse();
+        } catch (_) {}
+      }
+      if (mounted && widget.animate && !_reduceMotion) {
+        _scheduleNextBlink();
+      }
+    });
+  }
+
+  void _updateGaze(Offset localPosition) {
+    final center = Offset(widget.size / 2, widget.size * 0.44);
+    final delta = localPosition - center;
+    final maxOffset = widget.size * 0.35;
+    final nx = (delta.dx / maxOffset).clamp(-1.0, 1.0);
+    final ny = (delta.dy / maxOffset).clamp(-1.0, 1.0);
+    setState(() {
+      _gazeTarget = Offset(nx, ny);
+    });
+    _gazeResetTimer?.cancel();
+    _gazeResetTimer = Timer(const Duration(seconds: 1), () {
+      if (mounted) {
+        setState(() => _gazeTarget = Offset.zero);
+      }
+    });
   }
 
   void _handleTap() {
     unawaited(HapticFeedback.selectionClick());
-    setState(() => _tapScale = 1.1);
-    Future<void>.delayed(const Duration(milliseconds: 140), () {
-      if (mounted) setState(() => _tapScale = 1.0);
-    });
+    if (!_reduceMotion) {
+      _tapController?.forward(from: 0);
+    }
     widget.onTap?.call();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ctrl = _controller;
+  void dispose() {
+    _blinkTimer?.cancel();
+    _gazeResetTimer?.cancel();
+    _breatheController?.dispose();
+    _blinkController?.dispose();
+    _entranceController?.dispose();
+    _tapController?.dispose();
+    super.dispose();
+  }
 
-    final painted = RepaintBoundary(
+  @override
+  Widget build(BuildContext context) {
+    final reduce = _reduceMotion;
+    final animationListenable = Listenable.merge([
+      if (_breatheController != null) _breatheController!,
+      if (_blinkController != null) _blinkController!,
+      if (_entranceController != null) _entranceController!,
+      if (_tapController != null) _tapController!,
+    ]);
+
+    final child = RepaintBoundary(
       child: SizedBox(
         width: widget.size,
         height: widget.size,
         child: CustomPaint(
           isComplex: false,
-          willChange: ctrl != null,
-          painter: _ZapinhoCloudPainter(
-            animation: ctrl,
+          willChange: widget.animate && !reduce,
+          painter: _ZapiSpeechBubbleMascotPainter(
+            repaint: animationListenable,
+            breatheValue: () => _breatheController?.value ?? 0.0,
+            blinkValue: () => _blinkController?.value ?? 0.0,
+            entranceValue: () =>
+                reduce || !widget.animate ? 1.0 : (_entranceController?.value ?? 1.0),
+            tapValue: () => _tapController?.value ?? 0.0,
             mood: widget.mood,
-            isDark: isDark,
+            gazeOffset: _gazeTarget,
+            bodyColor: _bodyGreen,
+            shadowColor: _shadowGreen,
           ),
         ),
       ),
     );
 
-    if (widget.onTap == null) return painted;
-
-    return GestureDetector(
-      onTap: _handleTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedScale(
-        scale: _tapScale,
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOutBack,
-        child: painted,
+    return Listener(
+      onPointerDown: (event) => _updateGaze(event.localPosition),
+      onPointerMove: (event) => _updateGaze(event.localPosition),
+      child: MouseRegion(
+        onHover: (event) => _updateGaze(event.localPosition),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _handleTap,
+          child: child,
+        ),
       ),
     );
   }
 }
 
-class _ZapinhoCloudPainter extends CustomPainter {
-  _ZapinhoCloudPainter({
-    required this.animation,
+class _ZapiSpeechBubbleMascotPainter extends CustomPainter {
+  _ZapiSpeechBubbleMascotPainter({
+    required Listenable repaint,
+    required this.breatheValue,
+    required this.blinkValue,
+    required this.entranceValue,
+    required this.tapValue,
     required this.mood,
-    required this.isDark,
-  }) : super(repaint: animation);
+    required this.gazeOffset,
+    required this.bodyColor,
+    required this.shadowColor,
+  }) : super(repaint: repaint);
 
-  final Animation<double>? animation;
+  final double Function() breatheValue;
+  final double Function() blinkValue;
+  final double Function() entranceValue;
+  final double Function() tapValue;
   final ZapiMascotMood mood;
-  final bool isDark;
+  final Offset gazeOffset;
+  final Color bodyColor;
+  final Color shadowColor;
 
-  static const Color _inkColor = Color(0xFF111B21);
-
-  double _pulse(double t, double start, double end) {
-    if (t < start || t > end) return 0.0;
-    final norm = (t - start) / (end - start);
-    return math.sin(norm * math.pi);
-  }
+  static const Color _ink = Color(0xFF14171A);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final s = size.shortestSide / 160.0;
-    final dx = (size.width - 160.0 * s) / 2;
-    final dy = (size.height - 160.0 * s) / 2;
+    final s = size.shortestSide / 140.0;
+    final dx = (size.width - 140.0 * s) / 2;
+    final dy = (size.height - 140.0 * s) / 2;
 
-    final t = animation?.value ?? 0.0;
+    final t = breatheValue();
     final rad = t * math.pi * 2;
+    final entrance = Curves.easeOutBack.transform(entranceValue().clamp(0.0, 1.0));
+    final dropOffsetY = (1.0 - entrance) * -24.0;
+    final entranceAlpha = entranceValue().clamp(0.0, 1.0);
 
-    double floatY = 0.0;
-    double bodyTilt = 0.0;
-    double breathScaleX = 1.0;
-    double breathScaleY = 1.0;
+    // Respiração suave e saltito duplo em excited
+    double floatY = math.sin(rad) * (mood == ZapiMascotMood.resting ? 1.4 : 2.6) * s;
+    double scaleX = 1.0 + math.cos(rad) * 0.012;
+    double scaleY = 1.0 - math.cos(rad) * 0.012;
+    double tilt = -0.025 + math.sin(rad) * 0.014; // leve inclinação assimétrica natural
 
-    if (mood == ZapiMascotMood.speaking) {
-      floatY = math.sin(rad * 10) * 3.2 * s;
-      bodyTilt = math.sin(rad * 5) * 0.032;
-      breathScaleX = 1.0 + math.sin(rad * 10) * 0.018;
-      breathScaleY = 1.0 - math.sin(rad * 10) * 0.018;
-    } else if (mood == ZapiMascotMood.waiting) {
-      floatY = math.sin(rad * 3) * 3.0 * s;
-      bodyTilt = math.sin(rad * 2) * 0.024;
-    } else if (mood == ZapiMascotMood.excited) {
-      floatY = -math.sin(rad * 6).abs() * 5.2 * s;
-      bodyTilt = math.sin(rad * 6) * 0.04;
-    } else if (mood == ZapiMascotMood.happy) {
-      final hop = _pulse(t, 0.64, 0.82);
-      floatY = (math.sin(rad * 2) * 2.8 - hop * 5.0) * s;
-      bodyTilt =
-          (math.sin(rad) * 0.022) + _pulse(t, 0.34, 0.60) * 0.045;
-      breathScaleX = 1.0 + math.cos(rad * 2) * 0.016 - hop * 0.02;
-      breathScaleY = 1.0 - math.cos(rad * 2) * 0.016 + hop * 0.025;
+    if (mood == ZapiMascotMood.excited) {
+      // Dois pulinhos seguidos + pausa
+      final hop1 = _pulse(t, 0.06, 0.24);
+      final hop2 = _pulse(t, 0.28, 0.44);
+      final hop = math.max(hop1, hop2 * 0.78);
+      floatY -= hop * 11.0 * s;
+      scaleX -= hop * 0.05;
+      scaleY += hop * 0.06;
+      tilt = -0.02 + math.sin(rad * 2) * 0.03;
+    } else if (mood == ZapiMascotMood.speaking) {
+      floatY += math.sin(rad * 4) * 1.4 * s;
+    }
+
+    // Squash & rebound elástico ao tocar
+    final tapT = tapValue();
+    if (tapT > 0.0 && tapT < 1.0) {
+      final squash = math.sin(tapT * math.pi * 2) * (1.0 - tapT);
+      scaleX += squash * 0.14;
+      scaleY -= squash * 0.14;
     }
 
     canvas.save();
-    canvas.translate(dx, dy);
+    canvas.translate(dx, dy + dropOffsetY);
+    if (entranceAlpha < 1.0) {
+      canvas.saveLayer(
+        Rect.fromLTWH(-12 * s, -30 * s, 164 * s, 180 * s),
+        Paint()..color = Colors.white.withValues(alpha: entranceAlpha),
+      );
+    }
 
-    final shadowFactor = (1.0 - (-floatY / (16.0 * s)).clamp(-0.15, 0.25));
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: Offset(80 * s, 146 * s),
-        width: 58 * s * shadowFactor,
-        height: 9 * s,
-      ),
-      Paint()
-        ..color = AppColors.emerald.withValues(alpha: isDark ? 0.24 : 0.18),
-    );
+    canvas.translate(70 * s, 72 * s + floatY);
+    canvas.rotate(tilt);
+    canvas.scale(scaleX, scaleY);
+    canvas.translate(-70 * s, -72 * s);
 
-    canvas.translate(80 * s, 88 * s + floatY);
-    canvas.rotate(bodyTilt);
-    canvas.scale(breathScaleX, breathScaleY);
-    canvas.translate(-80 * s, -88 * s);
+    // Forma principal: balão de conversa arredondado e levemente assimétrico com perninha à esquerda
+    final bubblePath = Path()
+      ..moveTo(69 * s, 20 * s)
+      ..cubicTo(104 * s, 20 * s, 124 * s, 39 * s, 124 * s, 69 * s)
+      ..cubicTo(124 * s, 98 * s, 102 * s, 114 * s, 70 * s, 114 * s)
+      ..cubicTo(59 * s, 114 * s, 50 * s, 112.5 * s, 42 * s, 110 * s)
+      ..lineTo(24 * s, 123 * s)
+      ..cubicTo(20.5 * s, 125.2 * s, 17.5 * s, 122.4 * s, 19.2 * s, 118.6 * s)
+      ..lineTo(26.5 * s, 100.5 * s)
+      ..cubicTo(19.5 * s, 91.5 * s, 16 * s, 80.5 * s, 16 * s, 68 * s)
+      ..cubicTo(16 * s, 39 * s, 36 * s, 20 * s, 69 * s, 20 * s)
+      ..close();
 
-    final limbPaint = Paint()
-      ..color = _inkColor
+    // Segundo tom plano de esmeralda na base/rabicho para profundidade sem gradiente
+    canvas.save();
+    canvas.clipPath(bubblePath);
+    canvas.drawPath(bubblePath, Paint()..color = bodyColor);
+    final baseShadowPath = Path()
+      ..moveTo(14 * s, 96 * s)
+      ..quadraticBezierTo(68 * s, 108 * s, 128 * s, 88 * s)
+      ..lineTo(128 * s, 128 * s)
+      ..lineTo(14 * s, 128 * s)
+      ..close();
+    canvas.drawPath(baseShadowPath, Paint()..color = shadowColor);
+    canvas.restore();
+
+    // "Z" sutil no canto superior direito do balão
+    final zPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.24)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 5.0 * s
+      ..strokeWidth = 3.2 * s
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    final limbFill = Paint()
-      ..color = _inkColor
-      ..style = PaintingStyle.fill;
+    final zPath = Path()
+      ..moveTo(96 * s, 33 * s)
+      ..lineTo(106 * s, 33 * s)
+      ..lineTo(96 * s, 43 * s)
+      ..lineTo(106 * s, 43 * s);
+    canvas.drawPath(zPath, zPaint);
 
-    double leftArmAngle = 0.0;
-    double rightArmAngle = 0.0;
-    double leftLegAngle = 0.0;
-    double rightLegAngle = 0.0;
-
-    switch (mood) {
-      case ZapiMascotMood.happy:
-        final waveEnvelope = _pulse(t, 0.33, 0.62);
-        final waveOsc = math.sin(t * math.pi * 16) * 0.24;
-        rightArmAngle = -waveEnvelope * (0.82 + waveOsc) +
-            math.sin(rad * 2) * 0.06;
-        leftArmAngle = math.sin(rad * 2) * 0.12 +
-            _pulse(t, 0.65, 0.85) * 0.2;
-        leftLegAngle = _pulse(t, 0.66, 0.82) * 0.18;
-        rightLegAngle = -_pulse(t, 0.68, 0.84) * 0.16;
-      case ZapiMascotMood.speaking:
-        leftArmAngle = math.sin(rad * 9) * 0.32 + 0.14;
-        rightArmAngle = -math.cos(rad * 11) * 0.38 - 0.3;
-        leftLegAngle = math.sin(rad * 9) * 0.06;
-        rightLegAngle = -math.sin(rad * 9) * 0.06;
-      case ZapiMascotMood.waiting:
-        rightArmAngle = -0.88 + math.sin(rad * 4) * 0.07;
-        leftArmAngle = math.sin(rad * 2) * 0.07;
-      case ZapiMascotMood.excited:
-        leftArmAngle = 0.56 + math.sin(rad * 6) * 0.16;
-        rightArmAngle = -0.74 - math.sin(rad * 6) * 0.16;
-        leftLegAngle = math.sin(rad * 6) * 0.16;
-        rightLegAngle = -math.sin(rad * 6) * 0.16;
-      case ZapiMascotMood.resting:
-        break;
-    }
-
-    // Capa de super-herói (tema Firebase) atrás do corpo com ondulação orgânica ao vento
-    final isResting = mood == ZapiMascotMood.resting;
-    final windAmp = switch (mood) {
-      ZapiMascotMood.speaking => 4.2 * s,
-      ZapiMascotMood.excited => 5.4 * s,
-      ZapiMascotMood.waiting => 2.6 * s,
-      ZapiMascotMood.happy => 3.0 * s,
-      ZapiMascotMood.resting => 0.0,
-    };
-    final windFreq = switch (mood) {
-      ZapiMascotMood.speaking || ZapiMascotMood.excited => 8.0,
-      ZapiMascotMood.waiting => 3.0,
-      _ => 2.0,
-    };
-
-    final waveL = isResting ? 0.0 : math.sin(rad * windFreq) * windAmp;
-    final waveMidL =
-        isResting ? 0.0 : math.sin(rad * windFreq - 1.1) * (windAmp * 0.72);
-    final waveC =
-        isResting ? 0.0 : math.sin(rad * windFreq - 2.1) * (windAmp * 0.65);
-    final waveMidR =
-        isResting ? 0.0 : math.sin(rad * windFreq - 3.0) * (windAmp * 0.72);
-    final waveR = isResting ? 0.0 : math.cos(rad * windFreq) * windAmp;
-
-    final leftTipX = (21.0 * s) + waveL * 0.85;
-    final leftTipY = (123.0 * s) - waveL * 0.45;
-    final rightTipX = (139.0 * s) + waveR * 0.85;
-    final rightTipY = (123.0 * s) + waveR * 0.45;
-
-    final capePath = Path()
-      ..moveTo(45 * s, 70 * s)
-      ..cubicTo(
-        (29 * s) + waveMidL * 0.45,
-        88 * s,
-        (20 * s) + waveL * 0.75,
-        106 * s,
-        leftTipX,
-        leftTipY,
-      )
-      ..quadraticBezierTo(
-        (51 * s) + waveMidL * 0.5,
-        (114 * s) + waveMidL * 0.55,
-        80 * s,
-        (119 * s) + waveC * 0.5,
-      )
-      ..quadraticBezierTo(
-        (109 * s) + waveMidR * 0.5,
-        (114 * s) + waveMidR * 0.55,
-        rightTipX,
-        rightTipY,
-      )
-      ..cubicTo(
-        (140 * s) + waveR * 0.75,
-        106 * s,
-        (131 * s) + waveMidR * 0.45,
-        88 * s,
-        115 * s,
-        70 * s,
-      )
-      ..close();
-
-    canvas.drawPath(
-      capePath,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFFFF7043), Color(0xFFF4511E), Color(0xFFBF360C)],
-          stops: [0.0, 0.45, 1.0],
-        ).createShader(Rect.fromLTWH(16 * s, 70 * s, 128 * s, 58 * s)),
-    );
-
-    // Dobra interna luminosa acompanhando o movimento do vento
-    final capeFoldPath = Path()
-      ..moveTo(54 * s, 76 * s)
-      ..quadraticBezierTo(
-        (46 * s) + waveMidL * 0.6,
-        98 * s,
-        (40 * s) + waveL * 0.7,
-        (117 * s) + waveMidL * 0.4,
-      )
-      ..quadraticBezierTo(
-        (60 * s) + waveC * 0.35,
-        (114 * s) + waveC * 0.4,
-        (72 * s) + waveC * 0.3,
-        (118 * s) + waveC * 0.45,
-      )
-      ..quadraticBezierTo(
-        (65 * s) + waveMidL * 0.3,
-        98 * s,
-        62 * s,
-        78 * s,
-      )
-      ..close();
-    canvas.drawPath(
-      capeFoldPath,
-      Paint()..color = const Color(0xFFFFAB91).withValues(alpha: 0.24),
-    );
-
-    // Fechos dourados nos ombros da capa
-    final claspPaint = Paint()..color = const Color(0xFFFFD54F);
-    canvas.drawCircle(Offset(47 * s, 72.5 * s), 3.1 * s, claspPaint);
-    canvas.drawCircle(Offset(113 * s, 72.5 * s), 3.1 * s, claspPaint);
-
-    // Faíscas festivas ao redor quando está animado/empolgado
-    if (mood == ZapiMascotMood.excited) {
-      final sparkleAlpha = (0.45 + 0.55 * math.sin(rad * 6).abs()).clamp(0.0, 1.0);
-      final goldSparkle = Paint()
-        ..color = const Color(0xFFFFCA28).withValues(alpha: sparkleAlpha);
-      final mintSparkle = Paint()
-        ..color = const Color(0xFF32EEB6).withValues(alpha: sparkleAlpha);
-      _drawSparkleStar(canvas, Offset(21 * s, 35 * s), 5.2 * s, goldSparkle);
-      _drawSparkleStar(canvas, Offset(138 * s, 40 * s), 4.6 * s, mintSparkle);
-      canvas.drawCircle(Offset(132 * s, 24 * s), 2.3 * s, goldSparkle);
-    }
-
-    // Perna esquerda minimalista
-    canvas.save();
-    canvas.translate(66 * s, 111 * s);
-    canvas.rotate(leftLegAngle);
-    final leftLeg = Path()
-      ..moveTo(0, 0)
-      ..quadraticBezierTo(-2 * s, 11 * s, -2 * s, 23 * s);
-    canvas.drawPath(leftLeg, limbPaint);
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: Offset(-6.5 * s, 24.5 * s),
-        width: 14 * s,
-        height: 8 * s,
-      ),
-      limbFill,
-    );
-    canvas.restore();
-
-    // Perna direita minimalista
-    canvas.save();
-    canvas.translate(94 * s, 111 * s);
-    canvas.rotate(rightLegAngle);
-    final rightLeg = Path()
-      ..moveTo(0, 0)
-      ..quadraticBezierTo(2 * s, 11 * s, 2 * s, 23 * s);
-    canvas.drawPath(rightLeg, limbPaint);
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: Offset(6.5 * s, 24.5 * s),
-        width: 14 * s,
-        height: 8 * s,
-      ),
-      limbFill,
-    );
-    canvas.restore();
-
-    // Braço esquerdo minimalista
-    canvas.save();
-    canvas.translate(31 * s, 81 * s);
-    canvas.rotate(leftArmAngle);
-    final leftArm = Path()
-      ..moveTo(0, 0)
-      ..quadraticBezierTo(-10 * s, 4.5 * s, -11.5 * s, 18 * s);
-    canvas.drawPath(leftArm, limbPaint);
-    canvas.drawCircle(Offset(-11 * s, 19 * s), 4.2 * s, limbFill);
-    canvas.restore();
-
-    // Braço direito minimalista
-    canvas.save();
-    canvas.translate(129 * s, 81 * s);
-    canvas.rotate(rightArmAngle);
-    final rightArm = Path()
-      ..moveTo(0, 0)
-      ..quadraticBezierTo(10 * s, 4.5 * s, 11.5 * s, 18 * s);
-    canvas.drawPath(rightArm, limbPaint);
-    canvas.drawCircle(Offset(11 * s, 19 * s), 4.2 * s, limbFill);
-    canvas.restore();
-
-    // Corpo nuvem esmeralda minimalista (sem bordas e sem Z na testa)
-    final cloudPath = Path()
-      ..moveTo(80 * s, 25 * s)
-      ..cubicTo(96 * s, 25 * s, 108 * s, 36 * s, 112 * s, 55 * s)
-      ..cubicTo(125 * s, 58 * s, 134 * s, 70 * s, 133 * s, 86 * s)
-      ..cubicTo(132 * s, 103 * s, 122 * s, 114 * s, 104 * s, 114 * s)
-      ..quadraticBezierTo(80 * s, 116 * s, 56 * s, 114 * s)
-      ..cubicTo(38 * s, 114 * s, 28 * s, 103 * s, 27 * s, 86 * s)
-      ..cubicTo(26 * s, 70 * s, 35 * s, 58 * s, 48 * s, 55 * s)
-      ..cubicTo(52 * s, 36 * s, 64 * s, 25 * s, 80 * s, 25 * s)
-      ..close();
-
-    final cloudBounds = Rect.fromLTWH(26 * s, 25 * s, 108 * s, 91 * s);
-    canvas.drawPath(
-      cloudPath,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF32EEB6),
-            Color(0xFF00BE91),
-            Color(0xFF009070),
-          ],
-          stops: [0.0, 0.55, 1.0],
-        ).createShader(cloudBounds),
-    );
-
-    // Roupa de super-herói estilo Superman com tema Firebase
-    canvas.save();
-    canvas.clipPath(cloudPath);
-    final suitPath = Path()
-      ..moveTo(24 * s, 84 * s)
-      ..quadraticBezierTo(56 * s, 81 * s, 80 * s, 86 * s)
-      ..quadraticBezierTo(104 * s, 81 * s, 136 * s, 84 * s)
-      ..lineTo(136 * s, 118 * s)
-      ..lineTo(24 * s, 118 * s)
-      ..close();
-    canvas.drawPath(
-      suitPath,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFFFF9100),
-            Color(0xFFF4511E),
-            Color(0xFFDD2C00),
-          ],
-          stops: [0.0, 0.5, 1.0],
-        ).createShader(Rect.fromLTWH(24 * s, 80 * s, 112 * s, 38 * s)),
-    );
-    canvas.drawRect(
-      Rect.fromLTWH(26 * s, 105 * s, 108 * s, 4.5 * s),
-      Paint()..color = const Color(0xFFFFCA28),
-    );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(74 * s, 104.2 * s, 12 * s, 6 * s),
-        Radius.circular(2.4 * s),
-      ),
-      Paint()..color = const Color(0xFFFFE082),
-    );
-    canvas.restore();
-
-    // Escudo estilo Superman no peito com o Z do Zapi
-    final shieldPath = Path()
-      ..moveTo(80 * s, 84.5 * s)
-      ..lineTo(90.8 * s, 88.4 * s)
-      ..lineTo(88.1 * s, 96.6 * s)
-      ..lineTo(80 * s, 102.6 * s)
-      ..lineTo(71.9 * s, 96.6 * s)
-      ..lineTo(69.2 * s, 88.4 * s)
-      ..close();
-    canvas.drawPath(
-      shieldPath,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFFFFE082),
-            Color(0xFFFFCA28),
-            Color(0xFFFFA000),
-          ],
-          stops: [0.0, 0.48, 1.0],
-        ).createShader(Rect.fromLTWH(69 * s, 84.5 * s, 22 * s, 18.5 * s)),
-    );
-
-    final zCrestPath = Path()
-      ..moveTo(75.4 * s, 89.8 * s)
-      ..lineTo(84.6 * s, 89.8 * s)
-      ..cubicTo(85.2 * s, 89.8 * s, 85.7 * s, 90.3 * s, 85.7 * s, 90.9 * s)
-      ..cubicTo(85.7 * s, 91.3 * s, 85.5 * s, 91.7 * s, 85.1 * s, 91.9 * s)
-      ..lineTo(78.4 * s, 96.2 * s)
-      ..lineTo(84.6 * s, 96.2 * s)
-      ..cubicTo(85.2 * s, 96.2 * s, 85.7 * s, 96.7 * s, 85.7 * s, 97.3 * s)
-      ..cubicTo(85.7 * s, 97.9 * s, 85.2 * s, 98.4 * s, 84.6 * s, 98.4 * s)
-      ..lineTo(75.4 * s, 98.4 * s)
-      ..cubicTo(74.8 * s, 98.4 * s, 74.3 * s, 97.9 * s, 74.3 * s, 97.3 * s)
-      ..cubicTo(74.3 * s, 96.9 * s, 74.5 * s, 96.5 * s, 74.9 * s, 96.3 * s)
-      ..lineTo(81.6 * s, 92 * s)
-      ..lineTo(75.4 * s, 92 * s)
-      ..cubicTo(74.8 * s, 92 * s, 74.3 * s, 91.5 * s, 74.3 * s, 90.9 * s)
-      ..cubicTo(74.3 * s, 90.3 * s, 74.8 * s, 89.8 * s, 75.4 * s, 89.8 * s)
-      ..close();
-    canvas.drawPath(
-      zCrestPath,
-      Paint()..color = const Color(0xFFD82E00),
+    // Olhos ovais escuros com brilho especular branco
+    final blink = blinkValue().clamp(0.0, 1.0);
+    final eyeScaleY = (1.0 - blink * 0.88).clamp(0.12, 1.0);
+    final look = Offset(
+      (gazeOffset.dx * 2.2 + (mood == ZapiMascotMood.waiting ? math.sin(rad * 2) * 1.4 : 0)) * s,
+      (gazeOffset.dy * 1.8 + (mood == ZapiMascotMood.waiting ? -0.8 : 0)) * s,
     );
 
     final inkStroke = Paint()
-      ..color = _inkColor
+      ..color = _ink
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.0 * s
+      ..strokeWidth = 3.2 * s
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    final whiteFill = Paint()
+    final inkFill = Paint()
+      ..color = _ink
+      ..style = PaintingStyle.fill;
+    final specularPaint = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.fill;
 
-    final blink = math.max(
-      _pulse(t, 0.24, 0.27),
-      _pulse(t, 0.76, 0.79),
-    );
-    final eyeScaleY = (1.0 - blink * 0.9).clamp(0.1, 1.0);
-
-    // Olhos minimalistas e proporcionais
     if (mood == ZapiMascotMood.resting) {
       final leftClosed = Path()
-        ..moveTo(58 * s, 57 * s)
-        ..quadraticBezierTo(65 * s, 61.5 * s, 72 * s, 57 * s);
+        ..moveTo(46 * s, 63 * s)
+        ..quadraticBezierTo(53.5 * s, 67.5 * s, 61 * s, 63 * s);
       final rightClosed = Path()
-        ..moveTo(88 * s, 57 * s)
-        ..quadraticBezierTo(95 * s, 61.5 * s, 102 * s, 57 * s);
+        ..moveTo(77 * s, 62 * s)
+        ..quadraticBezierTo(84.5 * s, 66.5 * s, 92 * s, 62 * s);
       canvas.drawPath(leftClosed, inkStroke);
       canvas.drawPath(rightClosed, inkStroke);
     } else if (mood == ZapiMascotMood.excited) {
-      final leftHappy = Path()
-        ..moveTo(57.5 * s, 59 * s)
-        ..quadraticBezierTo(65 * s, 50.5 * s, 72.5 * s, 59 * s);
-      final rightHappy = Path()
-        ..moveTo(87.5 * s, 59 * s)
-        ..quadraticBezierTo(95 * s, 50.5 * s, 102.5 * s, 59 * s);
-      canvas.drawPath(leftHappy, inkStroke..strokeWidth = 3.2 * s);
-      canvas.drawPath(rightHappy, inkStroke);
+      final leftArc = Path()
+        ..moveTo(46 * s, 64 * s)
+        ..quadraticBezierTo(53.5 * s, 54 * s, 61 * s, 64 * s);
+      final rightArc = Path()
+        ..moveTo(77 * s, 63 * s)
+        ..quadraticBezierTo(84.5 * s, 53 * s, 92 * s, 63 * s);
+      canvas.drawPath(leftArc, inkStroke);
+      canvas.drawPath(rightArc, inkStroke);
     } else {
-      final gazeX = mood == ZapiMascotMood.waiting
-          ? math.sin(rad * 4) * 1.8 * s
-          : 0.0;
-      final gazeY = mood == ZapiMascotMood.waiting ? -0.8 * s : 0.0;
-      _drawCartoonEye(
-        canvas,
-        Offset(65 * s, 56 * s),
-        Offset(0.4 * s + gazeX, 0.5 * s + gazeY),
-        s,
-        eyeScaleY,
-        whiteFill,
-        limbFill,
+      _drawOvalEye(
+        canvas: canvas,
+        center: Offset(53.5 * s, 61 * s) + look,
+        width: 11.4 * s,
+        height: 14.8 * s,
+        scaleY: eyeScaleY,
+        fill: inkFill,
+        specular: specularPaint,
+        s: s,
       );
-      _drawCartoonEye(
-        canvas,
-        Offset(95 * s, 56 * s),
-        Offset(-0.4 * s + gazeX, 0.5 * s + gazeY),
-        s,
-        eyeScaleY,
-        whiteFill,
-        limbFill,
+      _drawOvalEye(
+        canvas: canvas,
+        center: Offset(84.5 * s, 60 * s) + look,
+        width: 10.6 * s, // leve assimetria intencional
+        height: 14.2 * s,
+        scaleY: eyeScaleY,
+        fill: inkFill,
+        specular: specularPaint,
+        s: s,
       );
     }
 
-    // Boca minimalista e proporcional
+    // Boca curva expressiva conforme humor
     if (mood == ZapiMascotMood.speaking) {
-      final talkOpen = 0.42 + 0.64 * math.sin(rad * 16).abs();
-      canvas.save();
-      canvas.translate(80 * s, 72 * s);
-      canvas.scale(1.0 + (talkOpen - 0.5) * 0.08, talkOpen);
-      final mouthOval = Rect.fromCenter(
-        center: Offset.zero,
-        width: 12.8 * s,
-        height: 9.6 * s,
-      );
-      canvas.clipPath(Path()..addOval(mouthOval));
-      canvas.drawOval(mouthOval, limbFill);
+      final open = 0.55 + 0.45 * math.sin(rad * 6).abs();
       canvas.drawOval(
         Rect.fromCenter(
-          center: Offset(0, 3.2 * s),
-          width: 8.4 * s,
-          height: 5.0 * s,
+          center: Offset(69 * s, 80 * s),
+          width: 12.5 * s,
+          height: (8.5 * open + 2.5) * s,
         ),
-        Paint()..color = const Color(0xFFFF7A9A),
+        inkFill,
       );
-      canvas.restore();
-    } else if (mood == ZapiMascotMood.waiting ||
-        mood == ZapiMascotMood.resting) {
+    } else if (mood == ZapiMascotMood.waiting) {
+      final waitingMouth = Path()
+        ..moveTo(64 * s, 79.5 * s)
+        ..quadraticBezierTo(69 * s, 78 * s, 74 * s, 79.5 * s);
+      canvas.drawPath(waitingMouth, inkStroke);
+    } else if (mood == ZapiMascotMood.resting) {
       final calmMouth = Path()
-        ..moveTo(76 * s, 72 * s)
-        ..quadraticBezierTo(80 * s, 70.5 * s, 84 * s, 72 * s);
-      canvas.drawPath(calmMouth, inkStroke..strokeWidth = 2.8 * s);
+        ..moveTo(65 * s, 78.5 * s)
+        ..quadraticBezierTo(69 * s, 81 * s, 73 * s, 78.5 * s);
+      canvas.drawPath(calmMouth, inkStroke);
     } else if (mood == ZapiMascotMood.excited) {
-      final bigSmile = Path()
-        ..moveTo(72.5 * s, 69.5 * s)
-        ..quadraticBezierTo(80 * s, 70.6 * s, 87.5 * s, 69.5 * s)
-        ..quadraticBezierTo(86.6 * s, 77 * s, 80 * s, 77 * s)
-        ..quadraticBezierTo(73.4 * s, 77 * s, 72.5 * s, 69.5 * s)
+      final excitedSmile = Path()
+        ..moveTo(59 * s, 75.5 * s)
+        ..quadraticBezierTo(69 * s, 88 * s, 79 * s, 75.5 * s)
         ..close();
-      canvas.save();
-      canvas.clipPath(bigSmile);
-      canvas.drawPath(bigSmile, limbFill);
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset(80 * s, 75.2 * s),
-          width: 7.2 * s,
-          height: 3.6 * s,
-        ),
-        Paint()..color = const Color(0xFFFF7A9A),
-      );
-      canvas.restore();
+      canvas.drawPath(excitedSmile, inkFill);
     } else {
       final smile = Path()
-        ..moveTo(73.5 * s, 70.5 * s)
-        ..quadraticBezierTo(80 * s, 76.5 * s, 86.5 * s, 70.5 * s);
+        ..moveTo(61 * s, 76.5 * s)
+        ..quadraticBezierTo(69 * s, 84.5 * s, 77 * s, 76 * s);
       canvas.drawPath(smile, inkStroke);
     }
 
+    if (entranceAlpha < 1.0) {
+      canvas.restore();
+    }
     canvas.restore();
   }
 
-  void _drawCartoonEye(
-    Canvas canvas,
-    Offset center,
-    Offset pupilOffset,
-    double s,
-    double scaleY,
-    Paint scleraPaint,
-    Paint pupilPaint,
-  ) {
+  void _drawOvalEye({
+    required Canvas canvas,
+    required Offset center,
+    required double width,
+    required double height,
+    required double scaleY,
+    required Paint fill,
+    required Paint specular,
+    required double s,
+  }) {
     canvas.save();
     canvas.translate(center.dx, center.dy);
     canvas.scale(1.0, scaleY);
     canvas.drawOval(
-      Rect.fromCenter(center: Offset.zero, width: 15.2 * s, height: 17.2 * s),
-      scleraPaint,
+      Rect.fromCenter(center: Offset.zero, width: width, height: height),
+      fill,
     );
-    if (scaleY > 0.4) {
-      canvas.drawCircle(pupilOffset, 4.3 * s, pupilPaint);
-      canvas.drawCircle(
-        pupilOffset + Offset(-1.5 * s, -1.8 * s),
-        1.6 * s,
-        scleraPaint,
-      );
+    if (scaleY > 0.45) {
+      canvas.drawCircle(Offset(-2.2 * s, -2.8 * s), 2.1 * s, specular);
     }
     canvas.restore();
   }
 
-  void _drawSparkleStar(
-    Canvas canvas,
-    Offset center,
-    double radius,
-    Paint paint,
-  ) {
-    final inner = radius * 0.32;
-    final star = Path()
-      ..moveTo(center.dx, center.dy - radius)
-      ..lineTo(center.dx + inner, center.dy - inner)
-      ..lineTo(center.dx + radius, center.dy)
-      ..lineTo(center.dx + inner, center.dy + inner)
-      ..lineTo(center.dx, center.dy + radius)
-      ..lineTo(center.dx - inner, center.dy + inner)
-      ..lineTo(center.dx - radius, center.dy)
-      ..lineTo(center.dx - inner, center.dy - inner)
-      ..close();
-    canvas.drawPath(star, paint);
+  double _pulse(double t, double start, double end) {
+    if (t < start || t > end) return 0.0;
+    return math.sin(((t - start) / (end - start)) * math.pi);
   }
 
   @override
-  bool shouldRepaint(covariant _ZapinhoCloudPainter oldDelegate) {
+  bool shouldRepaint(covariant _ZapiSpeechBubbleMascotPainter oldDelegate) {
     return oldDelegate.mood != mood ||
-        oldDelegate.isDark != isDark ||
-        oldDelegate.animation != animation;
+        oldDelegate.gazeOffset != gazeOffset ||
+        oldDelegate.bodyColor != bodyColor ||
+        oldDelegate.shadowColor != shadowColor;
   }
 }
 
@@ -708,7 +494,9 @@ class ZapiSpeechBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bubbleColor =
-        isDark ? AppColors.darkSurfaceAlt : AppColors.lightSurface;
+        isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final borderColor =
+        isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final textColor =
         isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
 
@@ -720,19 +508,14 @@ class ZapiSpeechBubble extends StatelessWidget {
           AnimatedContainer(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.md,
+            ),
             decoration: BoxDecoration(
               color: bubbleColor,
-              borderRadius: BorderRadius.circular(18),
-              boxShadow: isDark
-                  ? null
-                  : [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.06),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
+              borderRadius: BorderRadius.circular(AppRadii.card),
+              border: Border.all(color: borderColor, width: 1),
             ),
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
@@ -741,9 +524,9 @@ class ZapiSpeechBubble extends StatelessWidget {
                 key: ValueKey(message),
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  height: 1.35,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  height: 1.38,
                   color: textColor,
                 ),
               ),
@@ -752,7 +535,10 @@ class ZapiSpeechBubble extends StatelessWidget {
           if (tailBottomCenter)
             CustomPaint(
               size: const Size(16, 8),
-              painter: _BubbleTailPainter(color: bubbleColor),
+              painter: _BubbleTailPainter(
+                color: bubbleColor,
+                borderColor: borderColor,
+              ),
             ),
         ],
       ),
@@ -761,23 +547,40 @@ class ZapiSpeechBubble extends StatelessWidget {
 }
 
 class _BubbleTailPainter extends CustomPainter {
-  const _BubbleTailPainter({required this.color});
+  const _BubbleTailPainter({
+    required this.color,
+    required this.borderColor,
+  });
 
   final Color color;
+  final Color borderColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final path = Path()
-      ..moveTo(0, 0)
+      ..moveTo(0, -1)
       ..lineTo(size.width / 2, size.height)
-      ..lineTo(size.width, 0)
+      ..lineTo(size.width, -1)
       ..close();
     canvas.drawPath(path, Paint()..color = color);
+
+    final edgePath = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width / 2, size.height)
+      ..lineTo(size.width, 0);
+    canvas.drawPath(
+      edgePath,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
   }
 
   @override
   bool shouldRepaint(covariant _BubbleTailPainter oldDelegate) {
-    return oldDelegate.color != color;
+    return oldDelegate.color != color ||
+        oldDelegate.borderColor != borderColor;
   }
 }
 
@@ -806,7 +609,7 @@ class ZapiMascotWithBubble extends StatelessWidget {
           message: message,
           maxWidth: maxBubbleWidth,
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: AppSpacing.sm),
         ZapiMascot(
           mood: mood,
           size: mascotSize,

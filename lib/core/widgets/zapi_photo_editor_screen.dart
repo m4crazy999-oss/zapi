@@ -492,15 +492,11 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
                             decoration: BoxDecoration(
                               color: c,
                               shape: BoxShape.circle,
-                              boxShadow: selected
-                                  ? [
-                                      BoxShadow(
-                                        color: AppColors.emeraldBright
-                                            .withValues(alpha: 0.75),
-                                        blurRadius: 0,
-                                        spreadRadius: 2.5,
-                                      ),
-                                    ]
+                              border: selected
+                                  ? Border.all(
+                                      color: AppColors.emeraldBright,
+                                      width: 2.5,
+                                    )
                                   : null,
                             ),
                           ),
@@ -962,14 +958,11 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
                                 decoration: BoxDecoration(
                                   color: c,
                                   shape: BoxShape.circle,
-                                  boxShadow: selected
-                                      ? [
-                                          BoxShadow(
-                                            color: AppColors.emeraldBright
-                                                .withValues(alpha: 0.8),
-                                            spreadRadius: 2.2,
-                                          ),
-                                        ]
+                                  border: selected
+                                      ? Border.all(
+                                          color: AppColors.emeraldBright,
+                                          width: 2.2,
+                                        )
                                       : null,
                                 ),
                               ),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/theme/app_colors.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../chats/domain/chat_thread.dart';
 import '../../../chats/presentation/providers/chats_providers.dart';
@@ -81,6 +82,9 @@ class _HomeShellScreenState extends ConsumerState<HomeShellScreen>
     final myUid =
         ref.watch(authStateProvider.select((s) => s.value?.uid)) ?? '';
     final chats = ref.watch(userChatsProvider).value ?? const [];
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final accent = AppColors.accentOf(context);
+    final borderColor = AppColors.border(context);
 
     ref.listen<AsyncValue<List<ChatThread>>>(userChatsProvider, (_, next) {
       final items = next.value;
@@ -101,50 +105,58 @@ class _HomeShellScreenState extends ConsumerState<HomeShellScreen>
         : chats.fold<int>(0, (sum, c) => sum + c.unreadFor(myUid));
 
     return Scaffold(
-      body: TweenAnimationBuilder<double>(
-        key: ValueKey(widget.navigationShell.currentIndex),
-        tween: Tween<double>(begin: 0.0, end: 1.0),
-        duration: const Duration(milliseconds: 165),
-        curve: Curves.easeOutCubic,
-        builder: (context, t, child) {
-          return Opacity(
-            opacity: t,
-            child: Transform.translate(
-              offset: Offset(0, (1 - t) * 6),
-              child: child,
+      body: reduceMotion
+          ? widget.navigationShell
+          : TweenAnimationBuilder<double>(
+              key: ValueKey(widget.navigationShell.currentIndex),
+              tween: Tween<double>(begin: 0.0, end: 1.0),
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              builder: (context, opacity, child) {
+                return Opacity(opacity: opacity, child: child);
+              },
+              child: widget.navigationShell,
             ),
-          );
-        },
-        child: widget.navigationShell,
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: widget.navigationShell.currentIndex,
-        onDestinationSelected: _onDestinationSelected,
-        destinations: [
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: totalUnread > 0,
-              label: Text(totalUnread > 99 ? '99+' : '$totalUnread'),
-              child: const Icon(Icons.chat_bubble_outline_rounded),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: borderColor, width: 1)),
+        ),
+        child: NavigationBar(
+          selectedIndex: widget.navigationShell.currentIndex,
+          onDestinationSelected: _onDestinationSelected,
+          destinations: [
+            NavigationDestination(
+              icon: Badge(
+                backgroundColor: accent,
+                isLabelVisible: totalUnread > 0,
+                label: Text(totalUnread > 99 ? '99+' : '$totalUnread'),
+                child: const Icon(Icons.chat_bubble_outline_rounded),
+              ),
+              selectedIcon: Badge(
+                backgroundColor: accent,
+                isLabelVisible: totalUnread > 0,
+                label: Text(totalUnread > 99 ? '99+' : '$totalUnread'),
+                child: const Icon(Icons.chat_bubble_rounded),
+              ),
+              label: 'Conversas',
             ),
-            selectedIcon: Badge(
-              isLabelVisible: totalUnread > 0,
-              label: Text(totalUnread > 99 ? '99+' : '$totalUnread'),
-              child: const Icon(Icons.chat_bubble_rounded),
+            const NavigationDestination(
+              icon: Icon(Icons.donut_large_rounded),
+              selectedIcon: Icon(Icons.donut_large_rounded),
+              label: 'Status',
             ),
-            label: 'Conversas',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.donut_large_rounded),
-            selectedIcon: Icon(Icons.donut_large_rounded),
-            label: 'Status',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.people_outline_rounded),
-            selectedIcon: Icon(Icons.people_rounded),
-            label: 'Contatos',
-          ),
-        ],
+            const NavigationDestination(
+              icon: Icon(Icons.people_outline_rounded),
+              selectedIcon: Icon(Icons.people_rounded),
+              label: 'Contatos',
+            ),
+            const NavigationDestination(
+              icon: Icon(Icons.person_outline_rounded),
+              selectedIcon: Icon(Icons.person_rounded),
+              label: 'Eu',
+            ),
+          ],
+        ),
       ),
     );
   }

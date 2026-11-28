@@ -46,7 +46,6 @@ import '../widgets/chat_message_actions_sheet.dart';
 import '../widgets/chat_pinned_banner.dart';
 import '../widgets/chat_poll_sheet.dart';
 import '../widgets/chat_slash_commands_bar.dart';
-import '../widgets/chat_zapinho_sheet.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/view_once_bubble_content.dart';
 import '../widgets/voice_recorder_bar.dart';
@@ -98,6 +97,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   final Set<String> _pendingHideMessageIds = {};
   final Map<String, Timer> _pendingHideTimers = {};
   final Map<String, GlobalKey> _messageKeys = {};
+  final Set<String> _initialMessageIds = {};
+  bool _initialMessagesCaptured = false;
   final List<DateTime> _recentSendTimes = [];
   late final NotificationService _notificationService;
   late final ChatsRepository _chatsRepository;
@@ -483,23 +484,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  Future<void> _openZapinhoAction({
-    required ChatZapinhoAction action,
-    required List<ChatMessage> messages,
-    required String peerName,
-    ChatMessage? focusMessage,
-  }) async {
-    _focusNode.unfocus();
-    final chosenReply = await showChatZapinhoSheet(
-      context: context,
-      action: action,
-      messages: messages,
-      myUid: _myUid,
-      peerName: peerName,
-      focusMessage: focusMessage,
+  void _insertSpoilerInComposer() {
+    final text = _textController.text;
+    final selection = _textController.selection;
+    final start =
+        selection.isValid ? selection.start.clamp(0, text.length) : text.length;
+    final end =
+        selection.isValid ? selection.end.clamp(0, text.length) : text.length;
+    final selected = start < end ? text.substring(start, end) : 'spoiler';
+    final wrapped = '||$selected||';
+    final nextText = text.replaceRange(start, end, wrapped);
+    _insertComposerText(
+      nextText,
+      selectStart: start + 2,
+      selectEnd: start + 2 + selected.length,
     );
-    if (!mounted || chosenReply == null || chosenReply.trim().isEmpty) return;
-    _insertComposerText(chosenReply.trim());
   }
 
   void _handleSlashCommand(
@@ -507,8 +506,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     required AppUser? currentUser,
     required AppUser? peerUser,
     required ChatThread? thread,
-    required List<ChatMessage> messages,
-    required String peerName,
   }) {
     _textController.clear();
     setState(() {
@@ -530,14 +527,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         _focusNode.requestFocus();
       case ChatSlashCommand.spoiler:
         _insertComposerText('||spoiler||', selectStart: 2, selectEnd: 9);
-      case ChatSlashCommand.zapinhoSuggest:
-        unawaited(
-          _openZapinhoAction(
-            action: ChatZapinhoAction.suggest,
-            messages: messages,
-            peerName: peerName,
-          ),
-        );
     }
   }
 
@@ -547,6 +536,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     required ChatThread? thread,
   }) {
     _focusNode.unfocus();
+    final accentColor = AppColors.accentOf(context);
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -555,9 +545,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(
+              leading: Icon(
                 Icons.attach_file_rounded,
-                color: AppColors.emerald,
+                color: accentColor,
               ),
               title: const Text('Enviar arquivo (até 4 MB)'),
               onTap: () {
@@ -572,9 +562,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               },
             ),
             ListTile(
-              leading: const Icon(
+              leading: Icon(
                 Icons.poll_rounded,
-                color: AppColors.emerald,
+                color: accentColor,
               ),
               title: const Text('Criar enquete'),
               onTap: () {
@@ -593,12 +583,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 _isViewOnceMode
                     ? Icons.visibility_rounded
                     : Icons.looks_one_rounded,
-                color: AppColors.emerald,
+                color: accentColor,
               ),
               title: Text(
                 _isViewOnceMode
                     ? 'Desativar mensagem secreta (1x)'
-                    : 'Ativar mensagem secreta (1x)',
+                    : 'Mensagem secreta (1x)',
               ),
               subtitle: const Text(
                 'Texto, foto, vídeo ou áudio que abre só uma vez',
@@ -608,7 +598,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 setState(() => _isViewOnceMode = !_isViewOnceMode);
               },
             ),
-            const SizedBox(height: 8),
+            ListTile(
+              leading: Icon(
+                Icons.blur_on_rounded,
+                color: accentColor,
+              ),
+              title: const Text('Spoiler'),
+              subtitle: const Text(
+                'Oculta o trecho ||assim|| até tocar na mensagem',
+              ),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _insertSpoilerInComposer();
+              },
+            ),
+            const SizedBox(height: AppSpacing.sm),
           ],
         ),
       ),
@@ -1298,7 +1302,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     required String senderLabel,
     required bool isLastMessage,
     required bool isPinned,
-    required List<ChatMessage> allMessages,
   }) {
     final isMine = message.senderId == _myUid;
     showChatMessageActionsSheet(
@@ -1344,22 +1347,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ZapiToast.showError(context, e.message, bottomOffset: 80);
         }
       },
-      onTranslateWithZapinho: () => unawaited(
-        _openZapinhoAction(
-          action: ChatZapinhoAction.translate,
-          messages: allMessages,
-          peerName: senderLabel,
-          focusMessage: message,
-        ),
-      ),
-      onExplainWithZapinho: () => unawaited(
-        _openZapinhoAction(
-          action: ChatZapinhoAction.explain,
-          messages: allMessages,
-          peerName: senderLabel,
-          focusMessage: message,
-        ),
-      ),
       onSaveSticker: () async {
         try {
           await ref.read(stickersRepositoryProvider).saveReceivedSticker(
@@ -1414,6 +1401,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final merged = [...activePending, ...visibleFirestore];
     merged.sort((a, b) => b.clientCreatedAt.compareTo(a.clientCreatedAt));
     return merged;
+  }
+
+  bool _canGroupMessages(ChatMessage older, ChatMessage newer) {
+    if (older.senderId != newer.senderId) return false;
+    if (older.deletedForEveryone || newer.deletedForEveryone) return false;
+    if (older.isSticker || newer.isSticker) return false;
+    if (older.isViewOnce || newer.isViewOnce) return false;
+    if (!DateFormatter.isSameDay(older.effectiveTime, newer.effectiveTime)) {
+      return false;
+    }
+    return newer.effectiveTime.difference(older.effectiveTime).inMinutes.abs() <=
+        3;
   }
 
   @override
@@ -1503,6 +1502,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             )
             .toList();
 
+        if (!_initialMessagesCaptured) {
+          _initialMessagesCaptured = true;
+          for (final m in visible) {
+            _initialMessageIds.add(m.id);
+          }
+        }
+
         if (visible.length > _lastVisibleCount && _lastVisibleCount > 0) {
           final newest = visible.first;
           if (newest.senderId == _myUid || _isAtBottom) {
@@ -1584,44 +1590,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               _searchMatchIndex = 0;
             });
           },
-          onOpenProfile: () =>
-              context.push('/chats/${widget.chatId}/profile'),
+          onOpenProfile: () async {
+            final action = await context.push<String>(
+              '/chats/${widget.chatId}/profile',
+            );
+            if (action == 'search' && mounted && !_isSearching) {
+              _toggleSearch();
+            }
+          },
           peerName: peerName,
           peerPhotoBase64: peerPhotoBase64,
           peerPhoto: peerPhoto,
           statusLabel: statusLabel,
           highlightStatus: isPeerTyping || presence.online,
-          isViewOnceActive: _isViewOnceMode,
-          onHeaderAction: (action) {
-            switch (action) {
-              case ChatHeaderAction.summarize:
-                unawaited(
-                  _openZapinhoAction(
-                    action: ChatZapinhoAction.summarize,
-                    messages: mergedMessages,
-                    peerName: peerName,
-                  ),
-                );
-              case ChatHeaderAction.suggestReply:
-                unawaited(
-                  _openZapinhoAction(
-                    action: ChatZapinhoAction.suggest,
-                    messages: mergedMessages,
-                    peerName: peerName,
-                  ),
-                );
-              case ChatHeaderAction.createPoll:
-                unawaited(
-                  _openPollComposer(
-                    currentUser: currentUser,
-                    peerUser: peerUser,
-                    thread: thread,
-                  ),
-                );
-              case ChatHeaderAction.toggleViewOnce:
-                setState(() => _isViewOnceMode = !_isViewOnceMode);
-            }
-          },
         ),
         body: Column(
           children: [
@@ -1799,11 +1780,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           final olderMessage = index + 1 < mergedMessages.length
                               ? mergedMessages[index + 1]
                               : null;
+                          final newerMessage =
+                              index > 0 ? mergedMessages[index - 1] : null;
                           final showDateChip = olderMessage == null ||
                               !DateFormatter.isSameDay(
                                 message.effectiveTime,
                                 olderMessage.effectiveTime,
                               );
+                          final isFirstInGroup = olderMessage == null ||
+                              !_canGroupMessages(olderMessage, message);
+                          final isLastInGroup = newerMessage == null ||
+                              !_canGroupMessages(message, newerMessage);
+                          final sameMinuteAsNewer = newerMessage != null &&
+                              !isLastInGroup &&
+                              DateFormatter.formatTime(message.effectiveTime) ==
+                                  DateFormatter.formatTime(
+                                    newerMessage.effectiveTime,
+                                  );
+                          final showTimestamp = isLastInGroup ||
+                              !sameMinuteAsNewer ||
+                              message.isUploading ||
+                              message.uploadFailed ||
+                              message.deletedForEveryone ||
+                              message.isViewOnce;
+                          final animateEntrance = _initialMessagesCaptured &&
+                              !_initialMessageIds.contains(message.id);
 
                           final isLastMessage =
                               thread?.lastMessageId == message.id;
@@ -1816,19 +1817,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             children: [
                               if (showDateChip)
                                 Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 10),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: AppSpacing.md,
+                                  ),
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 5,
+                                      horizontal: AppSpacing.md,
+                                      vertical: AppSpacing.xs,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: (isDark
-                                              ? AppColors.darkSurface
-                                              : AppColors.lightSurface)
-                                          .withValues(alpha: 0.9),
-                                      borderRadius: BorderRadius.circular(12),
+                                      color: AppColors.surface(context),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadii.field,
+                                      ),
+                                      border: Border.all(
+                                        color: AppColors.border(context),
+                                      ),
                                     ),
                                     child: Text(
                                       DateFormatter.formatDaySeparator(
@@ -1851,6 +1855,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 highlightQuery:
                                     _isSearching ? _searchQuery : '',
                                 hideReadReceipts: hideReadReceipts,
+                                isFirstInGroup: isFirstInGroup,
+                                isLastInGroup: isLastInGroup,
+                                showTimestamp: showTimestamp,
+                                animateEntrance: animateEntrance,
                                 onReactionTap: (emoji) =>
                                     _toggleReaction(message, emoji),
                                 onPollVote: (optIndex) async {
@@ -1882,7 +1890,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                   senderLabel: peerName,
                                   isLastMessage: isLastMessage,
                                   isPinned: isPinned,
-                                  allMessages: mergedMessages,
                                 ),
                                 onImageTap: () =>
                                     _openImageViewer(message, peerName),
@@ -1922,15 +1929,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       ),
                     if (!_isAtBottom || _hasNewBelow)
                       Positioned(
-                        right: 16,
-                        bottom: 12,
+                        right: AppSpacing.lg,
+                        bottom: AppSpacing.md,
                         child: FloatingActionButton.small(
                           tooltip: 'Ir para a última mensagem',
+                          elevation: 0,
+                          highlightElevation: 0,
+                          shape: CircleBorder(
+                            side: BorderSide(color: AppColors.border(context)),
+                          ),
                           onPressed: _scrollToBottom,
-                          backgroundColor: isDark
-                              ? AppColors.darkSurfaceAlt
-                              : AppColors.lightSurface,
-                          foregroundColor: AppColors.emerald,
+                          backgroundColor: AppColors.surface(context),
+                          foregroundColor: AppColors.textPrimary(context),
                           child: Stack(
                             clipBehavior: Clip.none,
                             alignment: Alignment.center,
@@ -1943,8 +1953,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                   child: Container(
                                     width: 10,
                                     height: 10,
-                                    decoration: const BoxDecoration(
-                                      color: AppColors.emerald,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.accentOf(context),
                                       shape: BoxShape.circle,
                                     ),
                                   ),
@@ -2010,8 +2020,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   currentUser: currentUser,
                   peerUser: peerUser,
                   thread: thread,
-                  messages: mergedMessages,
-                  peerName: peerName,
                 ),
                 onTextChanged: _onTextChanged,
                 onSendText: () => unawaited(

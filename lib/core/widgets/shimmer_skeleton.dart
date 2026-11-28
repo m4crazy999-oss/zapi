@@ -14,19 +14,21 @@ class ZapiListSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fillColor = isDark ? AppColors.darkSurfaceAlt : const Color(0xFFE9EFED);
+    final fillColor = AppColors.surface2(context);
 
     return ListView.separated(
       physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
       itemCount: itemCount,
-      separatorBuilder: (_, __) => const Divider(indent: 78),
+      separatorBuilder: (_, __) => const Divider(indent: 80, height: 1),
       itemBuilder: (context, index) {
         final titleWidthFactor = index.isEven ? 0.46 : 0.58;
         final subtitleWidthFactor = index % 3 == 0 ? 0.70 : 0.52;
         return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: AppSpacing.md,
+          ),
           child: Row(
             children: [
               Container(
@@ -37,7 +39,7 @@ class ZapiListSkeleton extends StatelessWidget {
                   shape: BoxShape.circle,
                 ),
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: AppSpacing.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -52,7 +54,7 @@ class ZapiListSkeleton extends StatelessWidget {
                               height: 14,
                               decoration: BoxDecoration(
                                 color: fillColor,
-                                borderRadius: BorderRadius.circular(7),
+                                borderRadius: BorderRadius.circular(6),
                               ),
                             ),
                           ),
@@ -68,7 +70,7 @@ class ZapiListSkeleton extends StatelessWidget {
                           ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: AppSpacing.sm),
                     FractionallySizedBox(
                       alignment: Alignment.centerLeft,
                       widthFactor: subtitleWidthFactor,

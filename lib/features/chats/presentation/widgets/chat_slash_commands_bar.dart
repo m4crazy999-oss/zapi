@@ -6,7 +6,6 @@ enum ChatSlashCommand {
   poll,
   viewOnce,
   spoiler,
-  zapinhoSuggest,
 }
 
 class ChatSlashCommandsBar extends StatelessWidget {
@@ -47,13 +46,6 @@ class ChatSlashCommandsBar extends StatelessWidget {
       subtitle: 'Texto oculto que revela ao tocar',
       icon: Icons.blur_on_rounded,
     ),
-    (
-      command: ChatSlashCommand.zapinhoSuggest,
-      slash: '/zapinho',
-      title: 'Zapinho · sugerir resposta',
-      subtitle: 'Gera 3 respostas rápidas para o papo',
-      icon: Icons.auto_awesome_rounded,
-    ),
   ];
 
   @override
@@ -67,28 +59,20 @@ class ChatSlashCommandsBar extends StatelessWidget {
 
     if (filtered.isEmpty) return const SizedBox.shrink();
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final secondaryText =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final secondaryText = AppColors.textSecondary(context);
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      margin: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        0,
+      ),
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurfaceAlt : AppColors.lightSurface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-        ),
-        boxShadow: isDark
-            ? null
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.06),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
-                ),
-              ],
+        color: AppColors.surface(context),
+        borderRadius: BorderRadius.circular(AppRadii.field),
+        border: Border.all(color: AppColors.border(context)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -102,12 +86,12 @@ class ChatSlashCommandsBar extends StatelessWidget {
                 Text(
                   item.slash,
                   style: const TextStyle(
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w600,
                     fontSize: 13,
                     color: AppColors.emerald,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppSpacing.sm),
                 Flexible(
                   child: Text(
                     item.title,
@@ -125,7 +109,7 @@ class ChatSlashCommandsBar extends StatelessWidget {
               item.subtitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11.5, color: secondaryText),
+              style: TextStyle(fontSize: 12, color: secondaryText),
             ),
             onTap: () => onSelect(item.command),
           );

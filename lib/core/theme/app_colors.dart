@@ -1,33 +1,87 @@
 import 'package:flutter/material.dart';
 
+class AppSpacing {
+  AppSpacing._();
+
+  static const double xs = 4;
+  static const double sm = 8;
+  static const double md = 12;
+  static const double lg = 16;
+  static const double xl = 24;
+}
+
+class AppRadii {
+  AppRadii._();
+
+  static const double field = 12;
+  static const double card = 20;
+  static const double pill = 999;
+  static const double bubble = 18;
+  static const double bubbleTail = 6;
+}
+
 class AppColors {
   AppColors._();
 
-  // Cor principal da marca
+  // Cor base da identidade Zapi (mascote e marca)
   static const Color emerald = Color(0xFF00A884);
-  static const Color emeraldDark = Color(0xFF008F70);
+  static const Color emeraldDark = Color(0xFF00876A);
   static const Color emeraldBright = Color(0xFF00C897);
 
-  // Tema Claro
-  static const Color lightBackground = Color(0xFFF3F6F5);
+  // Tema Claro — tokens centralizados
+  static const Color lightBackground = Color(0xFFF6F7F5);
   static const Color lightSurface = Color(0xFFFFFFFF);
-  static const Color lightSurfaceAlt = Color(0xFFE9EFEC);
-  static const Color lightBorder = Color(0xFFDCE5E1);
-  static const Color lightTextPrimary = Color(0xFF111B21);
-  static const Color lightTextSecondary = Color(0xFF54656F);
+  static const Color lightSurfaceAlt = Color(0xFFECEFEB);
+  static const Color lightBorder = Color(0xFFE3E6E2);
+  static const Color lightTextPrimary = Color(0xFF14171A);
+  static const Color lightTextSecondary = Color(0xFF5F6870);
 
-  // Tema Escuro
-  static const Color darkBackground = Color(0xFF0A1115);
-  static const Color darkSurface = Color(0xFF131E25);
-  static const Color darkSurfaceAlt = Color(0xFF1B2A33);
-  static const Color darkBorder = Color(0xFF233642);
-  static const Color darkTextPrimary = Color(0xFFE9EDEF);
-  static const Color darkTextSecondary = Color(0xFF8696A0);
+  // Tema Escuro — tokens centralizados
+  static const Color darkBackground = Color(0xFF0E1114);
+  static const Color darkSurface = Color(0xFF161A1F);
+  static const Color darkSurfaceAlt = Color(0xFF1E2329);
+  static const Color darkBorder = Color(0xFF2A3038);
+  static const Color darkTextPrimary = Color(0xFFE8EAED);
+  static const Color darkTextSecondary = Color(0xFF9AA3AD);
 
   // Estados semânticos
   static const Color errorLight = Color(0xFFDC2626);
   static const Color errorDark = Color(0xFFF87171);
   static const Color success = Color(0xFF16A34A);
+  static const Color warning = Color(0xFFD97706);
+
+  static Color background(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? darkBackground
+          : lightBackground;
+
+  static Color surface(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? darkSurface
+          : lightSurface;
+
+  static Color surface2(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? darkSurfaceAlt
+          : lightSurfaceAlt;
+
+  static Color border(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? darkBorder
+          : lightBorder;
+
+  static Color textPrimary(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? darkTextPrimary
+          : lightTextPrimary;
+
+  static Color textSecondary(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? darkTextSecondary
+          : lightTextSecondary;
+
+  static Color accentOf(BuildContext context) =>
+      Theme.of(context).colorScheme.primary;
 }
 
 enum AccentPreset {
@@ -35,7 +89,7 @@ enum AccentPreset {
     id: 'esmeralda',
     label: 'Esmeralda',
     primaryLight: Color(0xFF00A884),
-    secondaryLight: Color(0xFF008F70),
+    secondaryLight: Color(0xFF00876A),
     primaryDark: Color(0xFF00C897),
     secondaryDark: Color(0xFF00A884),
     onPrimaryDark: Color(0xFF04221B),
@@ -102,4 +156,3 @@ enum AccentPreset {
     return AccentPreset.esmeralda;
   }
 }
-

@@ -68,9 +68,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final secondaryText =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final secondaryText = AppColors.textSecondary(context);
+    final errorColor = Theme.of(context).colorScheme.error;
 
     return Scaffold(
       appBar: AppBar(
@@ -78,7 +77,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       ),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.xl,
+            vertical: AppSpacing.lg,
+          ),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
@@ -95,27 +97,27 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                             'Que bom ter você por aqui! Vamos criar sua conta no Zapi.',
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: AppSpacing.lg),
                     if (_errorMessage != null) ...[
                       Container(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.all(AppSpacing.md),
                         decoration: BoxDecoration(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .error
-                              .withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(12),
+                          color: errorColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(AppRadii.field),
+                          border: Border.all(
+                            color: errorColor.withValues(alpha: 0.35),
+                          ),
                         ),
                         child: Text(
                           _errorMessage!,
                           style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w500,
+                            color: errorColor,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: AppSpacing.md),
                     ],
                     ZapiTextField(
                       controller: _displayNameController,
@@ -126,7 +128,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       enabled: !_submitting,
                       validator: Validators.validateDisplayName,
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: AppSpacing.md),
                     ZapiTextField(
                       controller: _usernameController,
                       label: 'Nome de usuário',
@@ -137,17 +139,20 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       enabled: !_submitting,
                       validator: Validators.validateUsername,
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: AppSpacing.sm),
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs,
+                      ),
                       child: Text(
                         'Ao criar sua conta, você recebe um ID exclusivo (ZP-...) e seu e-mail nunca fica visível para outras pessoas.',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: secondaryText,
-                            ),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: secondaryText,
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: AppSpacing.md),
                     ZapiTextField(
                       controller: _emailController,
                       label: 'E-mail',
@@ -158,7 +163,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       enabled: !_submitting,
                       validator: Validators.validateEmail,
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: AppSpacing.md),
                     ZapiTextField(
                       controller: _passwordController,
                       label: 'Senha',
@@ -169,7 +174,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       enabled: !_submitting,
                       validator: Validators.validatePassword,
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: AppSpacing.md),
                     ZapiTextField(
                       controller: _confirmPasswordController,
                       label: 'Confirmar senha',
@@ -188,21 +193,21 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                         return null;
                       },
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: AppSpacing.xl),
                     FilledButton(
                       onPressed: _submitting ? null : _submit,
                       child: _submitting
-                          ? const SizedBox(
+                          ? SizedBox(
                               width: 22,
                               height: 22,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2.5,
-                                color: Colors.white,
+                                color: Theme.of(context).colorScheme.onPrimary,
                               ),
                             )
                           : const Text('Criar conta'),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: AppSpacing.md),
                     TextButton(
                       onPressed: _submitting ? null : () => context.pop(),
                       child: const Text('Já tenho conta. Voltar para o login'),

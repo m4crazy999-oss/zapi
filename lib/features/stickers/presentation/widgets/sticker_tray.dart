@@ -380,7 +380,6 @@ class _EmojiPickerViewState extends State<_EmojiPickerView> {
   Future<void> _showToneOptions(EmojiEntry entry) async {
     if (!entry.supportsSkinTone) return;
     HapticFeedback.mediumImpact();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     await showDialog<void>(
       context: context,
@@ -388,9 +387,12 @@ class _EmojiPickerViewState extends State<_EmojiPickerView> {
       builder: (dialogCtx) {
         return Center(
           child: Material(
-            color: isDark ? AppColors.darkSurfaceAlt : AppColors.lightSurface,
-            elevation: 8,
-            borderRadius: BorderRadius.circular(18),
+            color: AppColors.surface(context),
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppRadii.card),
+              side: BorderSide(color: AppColors.border(context)),
+            ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               child: Row(

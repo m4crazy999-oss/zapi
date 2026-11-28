@@ -189,22 +189,22 @@ class _UpdateRequiredScreenState extends State<UpdateRequiredScreen>
     if (_errorMessage != null) {
       mascotMood = ZapiMascotMood.waiting;
       mascotSpeech =
-          'Ops! Eu, o Zapinho, percebi que a conexão engasgou. Toque abaixo para tentar de novo!';
+          'Ops! A conexão engasgou. Toque abaixo para tentar de novo.';
     } else if (_downloadedApkPath != null) {
       mascotMood = ZapiMascotMood.happy;
       mascotSpeech =
           'Tudo baixado! Agora é só tocar em Instalar para abrir seu Zapi novo.';
     } else if (_isDownloading) {
       mascotMood = ZapiMascotMood.waiting;
-      mascotSpeech = 'Segura aí! Já estou baixando a atualização rapidinho...';
+      mascotSpeech = 'Segura aí! Baixando a atualização rapidinho...';
     } else if (hasMultipleVersions) {
       mascotMood = ZapiMascotMood.excited;
       mascotSpeech =
-          'Oba! Eu sou o Zapinho e juntei ${history.length} atualizações fresquinhas para você!';
+          'Chegaram ${history.length} atualizações fresquinhas para você!';
     } else {
       mascotMood = ZapiMascotMood.excited;
       mascotSpeech =
-          'Oi! Eu sou o Zapinho e chegou uma versão novinha do Zapi com melhorias pra você!';
+          'Chegou uma versão novinha do Zapi com melhorias para você!';
     }
 
     return PopScope(
@@ -279,10 +279,15 @@ class _UpdateRequiredScreenState extends State<UpdateRequiredScreen>
                               bottom: idx == history.length - 1 ? 0 : 12,
                             ),
                             child: Container(
-                              padding: const EdgeInsets.all(18),
+                              padding: const EdgeInsets.all(16),
                               decoration: BoxDecoration(
                                 color: surfaceColor,
                                 borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: isDark
+                                      ? AppColors.darkBorder
+                                      : AppColors.lightBorder,
+                                ),
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -335,10 +340,15 @@ class _UpdateRequiredScreenState extends State<UpdateRequiredScreen>
                         })
                       else
                         Container(
-                          padding: const EdgeInsets.all(18),
+                          padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
                             color: surfaceColor,
                             borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: isDark
+                                  ? AppColors.darkBorder
+                                  : AppColors.lightBorder,
+                            ),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -462,7 +472,7 @@ class _NoteRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final (IconData icon, Color color, String badge) = switch (item.type) {
       UpdateNoteType.added => (
-          Icons.auto_awesome_rounded,
+          Icons.add_circle_rounded,
           AppColors.emerald,
           'Novo',
         ),

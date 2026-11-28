@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,7 +12,6 @@ import '../../../../core/widgets/shimmer_skeleton.dart';
 import '../../../../core/widgets/zapi_avatar.dart';
 import '../../../../core/widgets/zapi_mascot.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
-import '../../../profile/presentation/providers/profile_providers.dart';
 import '../../domain/app_contact.dart';
 import '../providers/contacts_providers.dart';
 
@@ -23,11 +24,22 @@ class ContactsScreen extends ConsumerStatefulWidget {
 
 class _ContactsScreenState extends ConsumerState<ContactsScreen> {
   final _searchController = TextEditingController();
+  bool _isSearching = false;
 
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _toggleSearch() {
+    setState(() {
+      _isSearching = !_isSearching;
+      if (!_isSearching) {
+        _searchController.clear();
+        ref.read(contactsSearchQueryProvider.notifier).setQuery('');
+      }
+    });
   }
 
   void _openChat(AppContact contact) {
@@ -37,11 +49,14 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
     context.push('/chats/$chatId');
   }
 
-  void _openPeerProfile(AppContact contact) {
+  Future<void> _openPeerProfile(AppContact contact) async {
     final myUid = ref.read(firebaseAuthProvider).currentUser?.uid;
     if (myUid == null) return;
     final chatId = ChatIdHelper.buildDirectChatId(myUid, contact.contactUid);
-    context.push('/chats/$chatId/profile');
+    final action = await context.push<String>('/chats/$chatId/profile');
+    if (action == 'open_chat' && mounted) {
+      unawaited(context.push('/chats/$chatId'));
+    }
   }
 
   Future<void> _toggleFavorite(AppContact contact) async {
@@ -56,125 +71,188 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
     }
   }
 
+  String _sectionLetterFor(AppContact contact) {
+    final trimmed = contact.effectiveName.trim();
+    if (trimmed.isEmpty) return '#';
+    final first = trimmed.substring(0, 1).toUpperCase();
+    return RegExp(r'[A-ZÀ-ÖØ-Ý]').hasMatch(first) ? first : '#';
+  }
+
   @override
   Widget build(BuildContext context) {
     final contactsAsync = ref.watch(filteredContactsProvider);
     final query = ref.watch(contactsSearchQueryProvider);
-    final myUser = ref.watch(currentUserProfileProvider).value;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final secondaryText =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final accentColor = Theme.of(context).colorScheme.primary;
+    final secondaryText = AppColors.textSecondary(context);
+    final borderColor = AppColors.border(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Contatos'),
-        actions: [
-          IconButton(
-            tooltip: 'Configurações',
-            icon: const Icon(Icons.settings_rounded),
-            onPressed: () => context.push('/settings'),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: () => context.push('/profile'),
-              child: ZapiAvatar(
-                displayName: myUser?.displayName ?? 'Você',
-                photoBase64: myUser?.photoBase64,
-                photoUrl: myUser?.photoUrl,
-                radius: 17,
-              ),
-            ),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/contacts/add'),
-        backgroundColor: accentColor,
-        foregroundColor: Colors.white,
-        tooltip: 'Adicionar contato por ID',
-        icon: const Icon(Icons.person_add_alt_1_rounded),
-        label: const Text(
-          'Adicionar contato',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: TextField(
-              controller: _searchController,
-              onChanged: (value) => ref
-                  .read(contactsSearchQueryProvider.notifier)
-                  .setQuery(value),
-              decoration: InputDecoration(
-                hintText: 'Buscar por nome, @usuário ou recado...',
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: query.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () {
-                          _searchController.clear();
-                          ref
-                              .read(contactsSearchQueryProvider.notifier)
-                              .setQuery('');
-                        },
-                      )
-                    : null,
-              ),
-            ),
-          ),
-          Expanded(
-            child: contactsAsync.when(
-              loading: () => const ZapiListSkeleton(showTimestamp: false),
-              error: (_, __) => const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: ZapiMascotWithBubble(
-                    mood: ZapiMascotMood.waiting,
-                    mascotSize: 92,
-                    message:
-                        'Ops! Não consegui carregar seus contatos agora.',
+    return PopScope(
+      canPop: !_isSearching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isSearching) {
+          _toggleSearch();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: _isSearching
+              ? IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  onPressed: _toggleSearch,
+                )
+              : null,
+          title: _isSearching
+              ? TextField(
+                  controller: _searchController,
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (value) => ref
+                      .read(contactsSearchQueryProvider.notifier)
+                      .setQuery(value),
+                  decoration: InputDecoration(
+                    hintText: 'Buscar por nome ou @usuário...',
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
+                    contentPadding: EdgeInsets.zero,
+                    suffixIcon: query.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 20),
+                            onPressed: () {
+                              _searchController.clear();
+                              ref
+                                  .read(contactsSearchQueryProvider.notifier)
+                                  .setQuery('');
+                            },
+                          )
+                        : null,
                   ),
+                )
+              : const Text(
+                  'Contatos',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
                 ),
+          actions: [
+            if (!_isSearching) ...[
+              IconButton(
+                tooltip: 'Pesquisar contatos',
+                icon: const Icon(Icons.search_rounded),
+                onPressed: _toggleSearch,
               ),
-              data: (contacts) {
-                if (contacts.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: ZapiMascotWithBubble(
+              IconButton(
+                tooltip: 'Adicionar contato',
+                icon: const Icon(Icons.add_rounded),
+                onPressed: () => context.push('/contacts/add'),
+              ),
+            ],
+          ],
+        ),
+        body: contactsAsync.when(
+          loading: () => const ZapiListSkeleton(showTimestamp: false),
+          error: (_, __) => const Center(
+            child: Padding(
+              padding: EdgeInsets.all(AppSpacing.xl),
+              child: ZapiMascotWithBubble(
+                mood: ZapiMascotMood.waiting,
+                mascotSize: 88,
+                message: 'Ops! Não consegui carregar seus contatos agora.',
+              ),
+            ),
+          ),
+          data: (contacts) {
+            if (contacts.isEmpty) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.xl),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ZapiMascotWithBubble(
                         mood: query.isNotEmpty
                             ? ZapiMascotMood.excited
                             : ZapiMascotMood.waiting,
-                        mascotSize: 100,
+                        mascotSize: 96,
                         message: query.isNotEmpty
                             ? 'Nenhum contato combina com "$query".'
-                            : 'Sua lista está vazia! Toque em "Adicionar contato" para encontrar alguém.',
+                            : 'Sua lista está vazia! Toque em + para adicionar alguém.',
+                      ),
+                      if (query.isEmpty) ...[
+                        const SizedBox(height: AppSpacing.lg),
+                        FilledButton.icon(
+                          onPressed: () => context.push('/contacts/add'),
+                          icon: const Icon(Icons.add_rounded),
+                          label: const Text('Adicionar contato'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            final sorted = [...contacts]..sort(
+                (a, b) => a.effectiveName
+                    .toLowerCase()
+                    .compareTo(b.effectiveName.toLowerCase()),
+              );
+
+            final rows = <({String? header, AppContact? contact, bool divider})>[];
+            String? lastLetter;
+            for (var i = 0; i < sorted.length; i++) {
+              final contact = sorted[i];
+              final letter = _sectionLetterFor(contact);
+              if (letter != lastLetter) {
+                rows.add((header: letter, contact: null, divider: false));
+                lastLetter = letter;
+              }
+              final nextLetter = i + 1 < sorted.length
+                  ? _sectionLetterFor(sorted[i + 1])
+                  : null;
+              rows.add((
+                header: null,
+                contact: contact,
+                divider: nextLetter == letter,
+              ));
+            }
+
+            return ListView.builder(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+              itemCount: rows.length,
+              itemBuilder: (context, index) {
+                final entry = rows[index];
+                if (entry.header != null) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg,
+                      AppSpacing.md,
+                      AppSpacing.lg,
+                      AppSpacing.xs,
+                    ),
+                    child: Text(
+                      entry.header!,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: secondaryText,
                       ),
                     ),
                   );
                 }
 
-                return ListView.separated(
-                  padding: const EdgeInsets.only(bottom: 88),
-                  itemCount: contacts.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 2),
-                  itemBuilder: (context, index) {
-                    final contact = contacts[index];
-                    return ListTile(
+                final contact = entry.contact!;
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ListTile(
                       contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 6,
+                        horizontal: AppSpacing.lg,
+                        vertical: AppSpacing.xs,
                       ),
                       leading: ZapiAvatar(
                         displayName: contact.effectiveName,
                         photoBase64: contact.photoBase64,
                         photoUrl: contact.photoUrl,
-                        radius: 25,
+                        radius: 24,
                       ),
                       title: Row(
                         children: [
@@ -189,6 +267,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                               ),
                             ),
                           ),
+                          const SizedBox(width: AppSpacing.sm),
                           Text(
                             '@${contact.username}',
                             style: TextStyle(
@@ -204,7 +283,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                             : 'Sem recado',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: secondaryText, fontSize: 13.5),
+                        style: TextStyle(color: secondaryText, fontSize: 12),
                       ),
                       trailing: IconButton(
                         tooltip: contact.isFavorite
@@ -216,19 +295,21 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                               ? Icons.star_rounded
                               : Icons.star_border_rounded,
                           color: contact.isFavorite
-                              ? const Color(0xFFF59E0B)
+                              ? AppColors.warning
                               : secondaryText,
                         ),
                       ),
                       onTap: () => _openChat(contact),
                       onLongPress: () => _openPeerProfile(contact),
-                    );
-                  },
+                    ),
+                    if (entry.divider)
+                      Divider(indent: 76, height: 1, color: borderColor),
+                  ],
                 );
               },
-            ),
-          ),
-        ],
+            );
+          },
+        ),
       ),
     );
   }

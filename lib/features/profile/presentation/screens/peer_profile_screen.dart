@@ -72,7 +72,7 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
       context: context,
       builder: (dialogCtx) => Dialog(
         backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(16),
+        insetPadding: const EdgeInsets.all(AppSpacing.lg),
         child: Stack(
           alignment: Alignment.center,
           children: [
@@ -90,8 +90,8 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
                   : Image.network(photoUrl!, fit: BoxFit.contain),
             ),
             Positioned(
-              top: 8,
-              right: 8,
+              top: AppSpacing.sm,
+              right: AppSpacing.sm,
               child: IconButton(
                 style: IconButton.styleFrom(
                   backgroundColor: Colors.black54,
@@ -102,9 +102,9 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
               ),
             ),
             Positioned(
-              bottom: 12,
-              left: 16,
-              right: 16,
+              bottom: AppSpacing.md,
+              left: AppSpacing.lg,
+              right: AppSpacing.lg,
               child: Text(
                 title,
                 textAlign: TextAlign.center,
@@ -127,7 +127,6 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
       await ref
           .read(contactsControllerProvider.notifier)
           .addContact(targetUser: targetUser);
-      if (!mounted) return;
     } on AppException catch (e) {
       if (!mounted) return;
       ZapiToast.showError(context, e.message);
@@ -174,7 +173,6 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
             contactUid: contact.contactUid,
             nickname: updated,
           );
-      if (!mounted) return;
     } on AppException catch (e) {
       if (!mounted) return;
       ZapiToast.showError(context, e.message);
@@ -389,6 +387,10 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
     );
   }
 
+  String _pluralize(int count, String singular, String plural) {
+    return '$count ${count == 1 ? singular : plural}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final peerUid = _peerUid;
@@ -412,8 +414,9 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
     final sharedLinks = _extractSharedLinks(visibleMessages);
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final secondaryText =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final secondaryText = AppColors.textSecondary(context);
+    final borderColor = AppColors.border(context);
+    final dangerColor = Theme.of(context).colorScheme.error;
 
     final threadProfile = thread?.profileFor(peerUid);
     final displayName = savedContact?.effectiveName ??
@@ -465,7 +468,8 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
     final hasCustomBanner =
         bannerBase64 != null && bannerBase64.trim().isNotEmpty;
     final topPadding = MediaQuery.paddingOf(context).top;
-    final onDarkBackdrop = hasCustomBanner || isDark;
+    final onDarkBackdrop = hasCustomBanner || isDark ||
+        (photoBase64 != null && photoBase64.trim().isNotEmpty);
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -474,7 +478,7 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         leading: Padding(
-          padding: const EdgeInsets.only(left: 8),
+          padding: const EdgeInsets.only(left: AppSpacing.sm),
           child: Center(
             child: ProfileHeaderIconPill(
               icon: Icons.arrow_back_rounded,
@@ -485,7 +489,7 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
         ),
       ),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 32),
+        padding: const EdgeInsets.only(bottom: AppSpacing.xl),
         children: [
           Stack(
             clipBehavior: Clip.none,
@@ -495,6 +499,8 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
                 padding: const EdgeInsets.only(bottom: 42),
                 child: ProfileBanner(
                   bannerBase64: bannerBase64,
+                  fallbackPhotoBase64: photoBase64,
+                  fallbackSeed: displayName,
                   height: 176 + topPadding,
                 ),
               ),
@@ -511,279 +517,267 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpacing.md),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
             child: Column(
               children: [
                 Text(
                   displayName,
                   textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 if (savedContact != null && savedContact.hasNickname) ...[
-                  const SizedBox(height: 2),
+                  const SizedBox(height: AppSpacing.xs),
                   Text(
                     savedContact.displayName,
                     style: TextStyle(fontSize: 13, color: secondaryText),
                   ),
                 ],
                 if (username.isNotEmpty) ...[
-                  const SizedBox(height: 4),
+                  const SizedBox(height: AppSpacing.xs),
                   Text(
                     '@$username',
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w600,
-                      color: isDark
-                          ? AppColors.emeraldBright
-                          : AppColors.emeraldDark,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w400,
+                      color: AppColors.emerald,
                     ),
                   ),
                 ],
                 if (statusLabel != null) ...[
-                  const SizedBox(height: 4),
+                  const SizedBox(height: AppSpacing.xs),
                   Text(
                     statusLabel,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 12,
                       fontWeight:
                           presence.online ? FontWeight.w600 : FontWeight.w400,
-                      color: presence.online
-                          ? (isDark
-                              ? AppColors.emeraldBright
-                              : AppColors.emeraldDark)
-                          : secondaryText,
+                      color:
+                          presence.online ? AppColors.emerald : secondaryText,
                     ),
                   ),
                 ],
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: AppSpacing.lg),
+
+          // 3 ações circulares: Mensagem, Silenciar, Buscar
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.format_quote_rounded,
-                          size: 18,
-                          color: isDark
-                              ? AppColors.emeraldBright
-                              : AppColors.emeraldDark,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Recado',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: secondaryText,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      about.isNotEmpty ? about : AppConstants.defaultAbout,
-                      style: const TextStyle(fontSize: 15, height: 1.35),
-                    ),
-                    if (publicId.isNotEmpty) ...[
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.qr_code_2_rounded,
-                            size: 18,
-                            color: secondaryText,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'ID: $publicId',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13.5,
-                              ),
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: () {
-                              _copyText(publicId);
-                              ZapiToast.showInfo(context, 'ID copiado.');
-                            },
-                            icon: const Icon(Icons.copy_rounded, size: 16),
-                            label: const Text('Copiar'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ],
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                _PeerCircularAction(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  label: 'Mensagem',
+                  onTap: () => Navigator.of(context).pop('open_chat'),
                 ),
-              ),
+                _PeerCircularAction(
+                  icon: isMuted
+                      ? Icons.notifications_off_rounded
+                      : Icons.notifications_active_outlined,
+                  label: isMuted ? 'Silenciado' : 'Silenciar',
+                  active: isMuted,
+                  onTap: () => ref
+                      .read(chatPreferencesProvider.notifier)
+                      .setChatMuted(widget.chatId, !isMuted),
+                ),
+                _PeerCircularAction(
+                  icon: Icons.search_rounded,
+                  label: 'Buscar',
+                  onTap: () => Navigator.of(context).pop('search'),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 14),
+
+          const SizedBox(height: AppSpacing.xl),
+          Divider(height: 1, color: borderColor),
+
+          // Recado e ID em linha limpa
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.perm_media_rounded,
-                          size: 18,
-                          color: isDark
-                              ? AppColors.emeraldBright
-                              : AppColors.emeraldDark,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Mídias, arquivos e links',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: secondaryText,
-                            ),
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Recado',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: secondaryText,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  about.isNotEmpty ? about : AppConstants.defaultAbout,
+                  style: const TextStyle(fontSize: 16, height: 1.35),
+                ),
+                if (publicId.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.qr_code_2_rounded,
+                        size: 18,
+                        color: secondaryText,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          'ID: $publicId',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
                           ),
-                        ),
-                        TextButton(
-                          onPressed: () => _openSharedMediaSheet(
-                            mediaItems: sharedMedia,
-                            fileItems: sharedFiles,
-                            linkItems: sharedLinks,
-                          ),
-                          child: Text(
-                            '${sharedMedia.length + sharedFiles.length + sharedLinks.length}',
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final item in [
-                          (
-                            icon: Icons.photo_library_rounded,
-                            label: '${sharedMedia.length} mídias',
-                            tab: 0,
-                          ),
-                          (
-                            icon: Icons.insert_drive_file_rounded,
-                            label: '${sharedFiles.length} arquivos',
-                            tab: 1,
-                          ),
-                          (
-                            icon: Icons.link_rounded,
-                            label: '${sharedLinks.length} links',
-                            tab: 2,
-                          ),
-                        ])
-                          Material(
-                            color: isDark
-                                ? AppColors.darkSurfaceAlt
-                                : AppColors.lightSurfaceAlt,
-                            borderRadius: BorderRadius.circular(14),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(14),
-                              onTap: () => _openSharedMediaSheet(
-                                mediaItems: sharedMedia,
-                                fileItems: sharedFiles,
-                                linkItems: sharedLinks,
-                                initialTab: item.tab,
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      item.icon,
-                                      size: 16,
-                                      color: isDark
-                                          ? AppColors.emeraldBright
-                                          : AppColors.emeraldDark,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      item.label,
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    if (sharedMedia.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        height: 66,
-                        child: ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount:
-                              sharedMedia.length > 8 ? 8 : sharedMedia.length,
-                          separatorBuilder: (_, __) => const SizedBox(width: 8),
-                          itemBuilder: (context, index) {
-                            final msg = sharedMedia[index];
-                            return SharedMediaThumbTile(
-                              message: msg,
-                              size: 66,
-                              onTap: () => _openSharedMediaMessage(msg),
-                            );
-                          },
                         ),
                       ),
+                      TextButton(
+                        onPressed: () {
+                          _copyText(publicId);
+                          ZapiToast.showInfo(context, 'ID copiado.');
+                        },
+                        child: const Text('Copiar'),
+                      ),
                     ],
-                  ],
-                ),
-              ),
+                  ),
+                ],
+              ],
             ),
           ),
-          const SizedBox(height: 14),
+          Divider(height: 1, color: borderColor),
+
+          // Mídias, arquivos e links
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Mídias, arquivos e links',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: secondaryText,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => _openSharedMediaSheet(
+                        mediaItems: sharedMedia,
+                        fileItems: sharedFiles,
+                        linkItems: sharedLinks,
+                      ),
+                      child: Text(
+                        '${sharedMedia.length + sharedFiles.length + sharedLinks.length}',
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
+                  children: [
+                    for (final item in [
+                      (
+                        icon: Icons.photo_library_rounded,
+                        label: _pluralize(sharedMedia.length, 'mídia', 'mídias'),
+                        tab: 0,
+                      ),
+                      (
+                        icon: Icons.insert_drive_file_rounded,
+                        label:
+                            _pluralize(sharedFiles.length, 'arquivo', 'arquivos'),
+                        tab: 1,
+                      ),
+                      (
+                        icon: Icons.link_rounded,
+                        label: _pluralize(sharedLinks.length, 'link', 'links'),
+                        tab: 2,
+                      ),
+                    ])
+                      InkWell(
+                        borderRadius: BorderRadius.circular(AppRadii.field),
+                        onTap: () => _openSharedMediaSheet(
+                          mediaItems: sharedMedia,
+                          fileItems: sharedFiles,
+                          linkItems: sharedLinks,
+                          initialTab: item.tab,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                            vertical: AppSpacing.sm,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface(context),
+                            borderRadius: BorderRadius.circular(AppRadii.field),
+                            border: Border.all(color: borderColor),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                item.icon,
+                                size: 16,
+                                color: AppColors.textSecondary(context),
+                              ),
+                              const SizedBox(width: AppSpacing.xs),
+                              Text(
+                                item.label,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                if (sharedMedia.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  SizedBox(
+                    height: 68,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount:
+                          sharedMedia.length > 8 ? 8 : sharedMedia.length,
+                      separatorBuilder: (_, __) =>
+                          const SizedBox(width: AppSpacing.sm),
+                      itemBuilder: (context, index) {
+                        final msg = sharedMedia[index];
+                        return SharedMediaThumbTile(
+                          message: msg,
+                          size: 68,
+                          onTap: () => _openSharedMediaMessage(msg),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          const SizedBox(height: AppSpacing.sm),
+
+          // Grupo de opções de contato
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
             child: Card(
               child: Column(
                 children: [
-                  SwitchListTile(
-                    secondary: Icon(
-                      isMuted
-                          ? Icons.notifications_off_rounded
-                          : Icons.notifications_active_rounded,
-                    ),
-                    title: const Text('Silenciar notificações'),
-                    subtitle: const Text(
-                      'Não exibir avisos desta conversa',
-                    ),
-                    value: isMuted,
-                    onChanged: (val) => ref
-                        .read(chatPreferencesProvider.notifier)
-                        .setChatMuted(widget.chatId, val),
-                  ),
-                  const Divider(height: 1),
                   if (savedContact == null)
                     ListTile(
                       enabled: !_isUpdatingContact,
@@ -805,7 +799,7 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
                             ? Icons.star_rounded
                             : Icons.star_border_rounded,
                         color: savedContact.isFavorite
-                            ? const Color(0xFFF59E0B)
+                            ? AppColors.warning
                             : null,
                       ),
                       title: const Text('Amigo favorito'),
@@ -817,7 +811,7 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
                           ? null
                           : (val) => _toggleFavorite(savedContact, val),
                     ),
-                    const Divider(height: 1),
+                    Divider(height: 1, color: borderColor),
                     ListTile(
                       enabled: !_isUpdatingContact,
                       leading: const Icon(Icons.edit_rounded),
@@ -833,21 +827,33 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 14),
+
+          const SizedBox(height: AppSpacing.lg),
+
+          // Ações de perigo em vermelho no final
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
             child: Card(
               child: Column(
                 children: [
                   if (savedContact != null) ...[
                     ListTile(
                       enabled: !_isUpdatingContact,
-                      leading: const Icon(Icons.person_remove_rounded),
-                      title: const Text('Remover dos contatos'),
+                      leading: Icon(
+                        Icons.person_remove_rounded,
+                        color: dangerColor,
+                      ),
+                      title: Text(
+                        'Remover dos contatos',
+                        style: TextStyle(
+                          color: dangerColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                       onTap: () =>
                           _removeContact(savedContact, targetForContact),
                     ),
-                    const Divider(height: 1),
+                    Divider(height: 1, color: borderColor),
                   ],
                   ListTile(
                     enabled: !_isUpdatingBlock,
@@ -855,14 +861,14 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
                       isBlockedByMe
                           ? Icons.lock_open_rounded
                           : Icons.block_rounded,
-                      color: Theme.of(context).colorScheme.error,
+                      color: dangerColor,
                     ),
                     title: Text(
                       isBlockedByMe
                           ? 'Desbloquear $displayName'
                           : 'Bloquear $displayName',
                       style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+                        color: dangerColor,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -876,6 +882,69 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _PeerCircularAction extends StatelessWidget {
+  const _PeerCircularAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final accentColor = AppColors.accentOf(context);
+    final borderColor = AppColors.border(context);
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppRadii.field),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.xs,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: active
+                    ? accentColor.withValues(alpha: 0.14)
+                    : AppColors.surface(context),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: active ? accentColor : borderColor,
+                ),
+              ),
+              child: Icon(
+                icon,
+                size: 22,
+                color: active ? accentColor : AppColors.textPrimary(context),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: active ? accentColor : AppColors.textSecondary(context),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

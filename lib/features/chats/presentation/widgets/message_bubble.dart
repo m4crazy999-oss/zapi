@@ -25,8 +25,7 @@ class MessageStatusIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final mutedColor =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final mutedColor = AppColors.textSecondary(context);
 
     switch (status) {
       case MessageStatus.failed:
@@ -82,6 +81,10 @@ class MessageBubble extends ConsumerWidget {
     this.onViewOnceTap,
     this.highlightQuery = '',
     this.hideReadReceipts = false,
+    this.isFirstInGroup = true,
+    this.isLastInGroup = true,
+    this.showTimestamp = true,
+    this.animateEntrance = false,
   });
 
   final ChatMessage message;
@@ -100,6 +103,10 @@ class MessageBubble extends ConsumerWidget {
   final VoidCallback? onViewOnceTap;
   final String highlightQuery;
   final bool hideReadReceipts;
+  final bool isFirstInGroup;
+  final bool isLastInGroup;
+  final bool showTimestamp;
+  final bool animateEntrance;
 
   MessageStatus _visibleStatus() {
     final raw = message.effectiveStatus;
@@ -114,7 +121,8 @@ class MessageBubble extends ConsumerWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final messageFontSize =
         ref.watch(chatPreferencesProvider.select((s) => s.messageFontSize));
-    final accentColor = Theme.of(context).colorScheme.primary;
+    final accentColor = AppColors.accentOf(context);
+    final borderColor = AppColors.border(context);
 
     if (message.isSticker && !message.deletedForEveryone) {
       return _StickerBubble(
@@ -131,20 +139,18 @@ class MessageBubble extends ConsumerWidget {
 
     final bubbleColor = isMine
         ? (isDark
-            ? accentColor.withValues(alpha: 0.24)
-            : Color.lerp(const Color(0xFFE7FBEF), accentColor, 0.14)!)
-        : (isDark ? AppColors.darkSurface : AppColors.lightSurface);
+            ? accentColor.withValues(alpha: 0.22)
+            : Color.lerp(AppColors.lightSurface, accentColor, 0.14)!)
+        : AppColors.surface(context);
 
-    final textColor =
-        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final secondaryText =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textColor = AppColors.textPrimary(context);
+    final secondaryText = AppColors.textSecondary(context);
 
     final quoteBg = isMine
         ? (isDark
             ? Colors.black.withValues(alpha: 0.22)
             : Colors.black.withValues(alpha: 0.05))
-        : (isDark ? AppColors.darkSurfaceAlt : AppColors.lightSurfaceAlt);
+        : AppColors.surface2(context);
 
     final compactMedia = (message.isImage || message.isVideo) &&
         !message.isViewOnce &&
@@ -154,239 +160,248 @@ class MessageBubble extends ConsumerWidget {
         : message.reactionCounts;
     final myReaction = message.reactionFor(currentUid);
 
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.0, end: 1.0),
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      builder: (context, t, child) {
-        return Opacity(
-          opacity: t,
-          child: Transform.translate(
-            offset: Offset(0, (1 - t) * 6),
-            child: child,
-          ),
-        );
-      },
-      child: Align(
-        alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-          child: Column(
-            crossAxisAlignment:
-                isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GestureDetector(
-                onLongPress: onLongPress,
-                child: Container(
-                  constraints: BoxConstraints(
-                    maxWidth: MediaQuery.sizeOf(context).width * 0.78,
-                  ),
-                  padding: compactMedia
-                      ? const EdgeInsets.fromLTRB(5, 5, 5, 6)
-                      : const EdgeInsets.fromLTRB(12, 8, 10, 6),
-                  decoration: BoxDecoration(
-                    color: bubbleColor,
-                    borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(18),
-                      topRight: const Radius.circular(18),
-                      bottomLeft: Radius.circular(isMine ? 18 : 5),
-                      bottomRight: Radius.circular(isMine ? 5 : 18),
+    final effectiveShowTimestamp = showTimestamp ||
+        isLastInGroup ||
+        message.isUploading ||
+        message.uploadFailed ||
+        message.deletedForEveryone ||
+        message.isViewOnce;
+
+    final bubbleBody = Align(
+      alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          isFirstInGroup ? AppSpacing.sm : 2,
+          AppSpacing.md,
+          isLastInGroup ? AppSpacing.xs : 1,
+        ),
+        child: Column(
+          crossAxisAlignment:
+              isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              onLongPress: onLongPress,
+              child: Container(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * 0.78,
+                ),
+                padding: compactMedia
+                    ? const EdgeInsets.fromLTRB(4, 4, 4, 6)
+                    : const EdgeInsets.fromLTRB(
+                        AppSpacing.md,
+                        AppSpacing.sm,
+                        AppSpacing.md,
+                        AppSpacing.sm,
+                      ),
+                decoration: BoxDecoration(
+                  color: bubbleColor,
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(AppRadii.bubble),
+                    topRight: const Radius.circular(AppRadii.bubble),
+                    bottomLeft: Radius.circular(
+                      !isMine && isLastInGroup
+                          ? AppRadii.bubbleTail
+                          : AppRadii.bubble,
                     ),
-                    boxShadow: isDark
-                        ? null
-                        : [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.04),
-                              blurRadius: 6,
-                              offset: const Offset(0, 1),
-                            ),
-                          ],
+                    bottomRight: Radius.circular(
+                      isMine && isLastInGroup
+                          ? AppRadii.bubbleTail
+                          : AppRadii.bubble,
+                    ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (message.isForwarded &&
-                          !message.deletedForEveryone) ...[
-                        Padding(
-                          padding: EdgeInsets.only(
-                            bottom: 4,
-                            left: compactMedia ? 4 : 0,
-                            right: compactMedia ? 4 : 0,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.forward_rounded,
-                                size: 13,
-                                color: secondaryText,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Encaminhada',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontStyle: FontStyle.italic,
-                                  fontWeight: FontWeight.w500,
-                                  color: secondaryText,
-                                ),
-                              ),
-                            ],
-                          ),
+                  border: Border.all(
+                    color: isMine
+                        ? accentColor.withValues(alpha: isDark ? 0.35 : 0.25)
+                        : borderColor,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (message.isForwarded && !message.deletedForEveryone) ...[
+                      Padding(
+                        padding: EdgeInsets.only(
+                          bottom: AppSpacing.xs,
+                          left: compactMedia ? AppSpacing.xs : 0,
+                          right: compactMedia ? AppSpacing.xs : 0,
                         ),
-                      ],
-                      if (message.replyTo != null &&
-                          !message.deletedForEveryone) ...[
-                        Container(
-                          width: double.infinity,
-                          margin: EdgeInsets.only(
-                            bottom: 6,
-                            left: compactMedia ? 4 : 0,
-                            right: compactMedia ? 4 : 0,
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: quoteBg,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border(
-                              left: BorderSide(
-                                color: accentColor,
-                                width: 3,
-                              ),
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                message.replyTo!.senderName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: accentColor,
-                                ),
-                              ),
-                              const SizedBox(height: 1),
-                              Text(
-                                message.replyTo!.text,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: secondaryText,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                      if (message.deletedForEveryone)
-                        Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.block_rounded,
-                              size: 15,
+                              Icons.forward_rounded,
+                              size: 13,
                               color: secondaryText,
                             ),
-                            const SizedBox(width: 6),
+                            const SizedBox(width: AppSpacing.xs),
                             Text(
-                              isMine
-                                  ? 'Você apagou esta mensagem'
-                                  : 'Mensagem apagada',
+                              'Encaminhada',
                               style: TextStyle(
-                                fontSize: (messageFontSize - 1).clamp(12.5, 16),
+                                fontSize: 12,
                                 fontStyle: FontStyle.italic,
+                                fontWeight: FontWeight.w400,
                                 color: secondaryText,
                               ),
                             ),
                           ],
-                        )
-                      else if (message.isViewOnce)
-                        ViewOnceBubbleContent(
-                          message: message,
-                          isMine: isMine,
-                          currentUid: currentUid,
-                          peerUid: peerUid,
-                          isDark: isDark,
-                          textColor: textColor,
-                          secondaryText: secondaryText,
-                          onOpenOnce: onViewOnceTap,
-                        )
-                      else if (message.isPoll)
-                        PollBubbleContent(
-                          message: message,
-                          currentUid: currentUid,
-                          isMine: isMine,
-                          isDark: isDark,
-                          textColor: textColor,
-                          secondaryText: secondaryText,
-                          onVoteOption: onPollVote,
-                        )
-                      else if (message.isImage)
-                        ImageBubbleContent(
-                          message: message,
-                          textColor: textColor,
-                          fontSize: messageFontSize,
-                          onImageTap: onImageTap,
-                          onCancelUpload: onCancelUpload,
-                          onRetryUpload: onRetryUpload,
-                        )
-                      else if (message.isVideo)
-                        VideoBubbleContent(
-                          message: message,
-                          textColor: textColor,
-                          fontSize: messageFontSize,
-                          onVideoTap: onVideoTap,
-                          onCancelUpload: onCancelUpload,
-                          onRetryUpload: onRetryUpload,
-                        )
-                      else if (message.isFile)
-                        FileBubbleContent(
-                          message: message,
-                          isMine: isMine,
-                          isDark: isDark,
-                          textColor: textColor,
-                          secondaryText: secondaryText,
-                          onCancelUpload: onCancelUpload,
-                          onRetryUpload: onRetryUpload,
-                        )
-                      else if (message.isAudio)
-                        AudioBubbleContent(
-                          message: message,
-                          isMine: isMine,
-                          currentUid: currentUid,
-                          peerUid: peerUid,
-                          senderLabel: senderLabel,
-                          isDark: isDark,
-                          textColor: textColor,
-                          secondaryText: secondaryText,
-                          onCancelUpload: onCancelUpload,
-                          onRetryUpload: onRetryUpload,
-                          onAudioStarted: onAudioStarted,
-                        )
-                      else
-                        RichMessageText(
-                          text: message.text,
-                          isDark: isDark,
-                          highlightQuery: highlightQuery,
-                          baseStyle: TextStyle(
-                            fontSize: messageFontSize,
-                            height: 1.32,
-                            color: textColor,
+                        ),
+                      ),
+                    ],
+                    if (message.replyTo != null &&
+                        !message.deletedForEveryone) ...[
+                      Container(
+                        width: double.infinity,
+                        margin: EdgeInsets.only(
+                          bottom: AppSpacing.sm,
+                          left: compactMedia ? AppSpacing.xs : 0,
+                          right: compactMedia ? AppSpacing.xs : 0,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                          vertical: AppSpacing.xs,
+                        ),
+                        decoration: BoxDecoration(
+                          color: quoteBg,
+                          borderRadius: BorderRadius.circular(AppRadii.field),
+                          border: Border(
+                            left: BorderSide(
+                              color: isMine ? accentColor : AppColors.emerald,
+                              width: 3,
+                            ),
                           ),
                         ),
-                      const SizedBox(height: 3),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              message.replyTo!.senderName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color:
+                                    isMine ? accentColor : AppColors.emerald,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              message.replyTo!.text,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: secondaryText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (message.deletedForEveryone)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.block_rounded,
+                            size: 15,
+                            color: secondaryText,
+                          ),
+                          const SizedBox(width: AppSpacing.xs),
+                          Text(
+                            isMine
+                                ? 'Você apagou esta mensagem'
+                                : 'Mensagem apagada',
+                            style: TextStyle(
+                              fontSize: (messageFontSize - 1).clamp(13, 16),
+                              fontStyle: FontStyle.italic,
+                              color: secondaryText,
+                            ),
+                          ),
+                        ],
+                      )
+                    else if (message.isViewOnce)
+                      ViewOnceBubbleContent(
+                        message: message,
+                        isMine: isMine,
+                        currentUid: currentUid,
+                        peerUid: peerUid,
+                        isDark: isDark,
+                        textColor: textColor,
+                        secondaryText: secondaryText,
+                        onOpenOnce: onViewOnceTap,
+                      )
+                    else if (message.isPoll)
+                      PollBubbleContent(
+                        message: message,
+                        currentUid: currentUid,
+                        isMine: isMine,
+                        isDark: isDark,
+                        textColor: textColor,
+                        secondaryText: secondaryText,
+                        onVoteOption: onPollVote,
+                      )
+                    else if (message.isImage)
+                      ImageBubbleContent(
+                        message: message,
+                        textColor: textColor,
+                        fontSize: messageFontSize,
+                        onImageTap: onImageTap,
+                        onCancelUpload: onCancelUpload,
+                        onRetryUpload: onRetryUpload,
+                      )
+                    else if (message.isVideo)
+                      VideoBubbleContent(
+                        message: message,
+                        textColor: textColor,
+                        fontSize: messageFontSize,
+                        onVideoTap: onVideoTap,
+                        onCancelUpload: onCancelUpload,
+                        onRetryUpload: onRetryUpload,
+                      )
+                    else if (message.isFile)
+                      FileBubbleContent(
+                        message: message,
+                        isMine: isMine,
+                        isDark: isDark,
+                        textColor: textColor,
+                        secondaryText: secondaryText,
+                        onCancelUpload: onCancelUpload,
+                        onRetryUpload: onRetryUpload,
+                      )
+                    else if (message.isAudio)
+                      AudioBubbleContent(
+                        message: message,
+                        isMine: isMine,
+                        currentUid: currentUid,
+                        peerUid: peerUid,
+                        senderLabel: senderLabel,
+                        isDark: isDark,
+                        textColor: textColor,
+                        secondaryText: secondaryText,
+                        onCancelUpload: onCancelUpload,
+                        onRetryUpload: onRetryUpload,
+                        onAudioStarted: onAudioStarted,
+                      )
+                    else
+                      RichMessageText(
+                        text: message.text,
+                        isDark: isDark,
+                        highlightQuery: highlightQuery,
+                        baseStyle: TextStyle(
+                          fontSize: messageFontSize,
+                          height: 1.32,
+                          color: textColor,
+                        ),
+                      ),
+                    if (effectiveShowTimestamp) ...[
+                      const SizedBox(height: AppSpacing.xs),
                       Padding(
                         padding: EdgeInsets.symmetric(
-                          horizontal: compactMedia ? 5 : 0,
+                          horizontal: compactMedia ? AppSpacing.xs : 0,
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -395,36 +410,56 @@ class MessageBubble extends ConsumerWidget {
                             Text(
                               DateFormatter.formatTime(message.effectiveTime),
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 12,
                                 color: secondaryText,
                               ),
                             ),
                             if (isMine && !message.deletedForEveryone) ...[
-                              const SizedBox(width: 4),
+                              const SizedBox(width: AppSpacing.xs),
                               MessageStatusIcon(status: _visibleStatus()),
                             ],
                           ],
                         ),
                       ),
                     ],
-                  ),
+                  ],
                 ),
               ),
-              if (reactionCounts.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 3),
-                  child: _ReactionsStrip(
-                    counts: reactionCounts,
-                    myReaction: myReaction,
-                    isDark: isDark,
-                    accentColor: accentColor,
-                    onTap: onReactionTap,
-                  ),
+            ),
+            if (reactionCounts.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xs),
+                child: _ReactionsStrip(
+                  counts: reactionCounts,
+                  myReaction: myReaction,
+                  isDark: isDark,
+                  accentColor: accentColor,
+                  onTap: onReactionTap,
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
+    );
+
+    if (!animateEntrance || MediaQuery.disableAnimationsOf(context)) {
+      return bubbleBody;
+    }
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) {
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, (1 - t) * 12),
+            child: child,
+          ),
+        );
+      },
+      child: bubbleBody,
     );
   }
 }
@@ -446,37 +481,40 @@ class _ReactionsStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final borderColor = AppColors.border(context);
     return Wrap(
-      spacing: 4,
-      runSpacing: 4,
+      spacing: AppSpacing.xs,
+      runSpacing: AppSpacing.xs,
       children: counts.entries.map((entry) {
         final selected = myReaction == entry.key;
         return GestureDetector(
           onTap: onTap == null ? null : () => onTap!(entry.key),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: 2,
+            ),
             decoration: BoxDecoration(
               color: selected
-                  ? accentColor.withValues(alpha: isDark ? 0.30 : 0.16)
-                  : (isDark ? AppColors.darkSurfaceAlt : AppColors.lightSurface),
-              borderRadius: BorderRadius.circular(12),
+                  ? accentColor.withValues(alpha: isDark ? 0.25 : 0.14)
+                  : AppColors.surface(context),
+              borderRadius: BorderRadius.circular(AppRadii.field),
+              border: Border.all(color: selected ? accentColor : borderColor),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(entry.key, style: const TextStyle(fontSize: 13)),
                 if (entry.value > 1) ...[
-                  const SizedBox(width: 3),
+                  const SizedBox(width: AppSpacing.xs),
                   Text(
                     '${entry.value}',
                     style: TextStyle(
                       fontSize: 11,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                       color: selected
                           ? accentColor
-                          : (isDark
-                              ? AppColors.darkTextSecondary
-                              : AppColors.lightTextSecondary),
+                          : AppColors.textSecondary(context),
                     ),
                   ),
                 ],
@@ -512,11 +550,8 @@ class _StickerBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pillColor = isDark
-        ? Colors.black.withValues(alpha: 0.48)
-        : Colors.white.withValues(alpha: 0.85);
-    final secondaryText =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final secondaryText = AppColors.textSecondary(context);
+    final borderColor = AppColors.border(context);
 
     final hasLegacyUrl = (message.mediaId == null || message.mediaId!.isEmpty) &&
         (message.mediaUrl != null && message.mediaUrl!.isNotEmpty);
@@ -528,7 +563,10 @@ class _StickerBubble extends StatelessWidget {
         onLongPress: onLongPress,
         onTap: onLongPress,
         child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          margin: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.xs,
+          ),
           child: Column(
             crossAxisAlignment:
                 isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
@@ -536,7 +574,7 @@ class _StickerBubble extends StatelessWidget {
             children: [
               if (message.isForwarded) ...[
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 3),
+                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -545,11 +583,11 @@ class _StickerBubble extends StatelessWidget {
                         size: 13,
                         color: secondaryText,
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: AppSpacing.xs),
                       Text(
                         'Encaminhada',
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 12,
                           fontStyle: FontStyle.italic,
                           color: secondaryText,
                         ),
@@ -576,22 +614,26 @@ class _StickerBubble extends StatelessWidget {
                       mimeType: message.mimeType ?? 'image/webp',
                       size: 148,
                     ),
-              const SizedBox(height: 2),
+              const SizedBox(height: AppSpacing.xs),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: 2,
+                ),
                 decoration: BoxDecoration(
-                  color: pillColor,
-                  borderRadius: BorderRadius.circular(10),
+                  color: AppColors.surface(context),
+                  borderRadius: BorderRadius.circular(AppRadii.field),
+                  border: Border.all(color: borderColor),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       DateFormatter.formatTime(message.effectiveTime),
-                      style: TextStyle(fontSize: 10.5, color: secondaryText),
+                      style: TextStyle(fontSize: 11, color: secondaryText),
                     ),
                     if (isMine) ...[
-                      const SizedBox(width: 4),
+                      const SizedBox(width: AppSpacing.xs),
                       MessageStatusIcon(
                         status: visibleStatus,
                         size: 14,
@@ -601,7 +643,7 @@ class _StickerBubble extends StatelessWidget {
                 ),
               ),
               if (reactionCounts.isNotEmpty) ...[
-                const SizedBox(height: 3),
+                const SizedBox(height: AppSpacing.xs),
                 _ReactionsStrip(
                   counts: reactionCounts,
                   myReaction: message.reactionFor(currentUid),

@@ -1012,14 +1012,10 @@ class _FloatingLockTrackState extends State<_FloatingLockTrack>
       height: pillHeight,
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: widget.isDark ? 0.26 : 0.10),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(AppRadii.pill),
+        border: Border.all(
+          color: widget.isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -1125,13 +1121,6 @@ class _PulsingMicButtonState extends State<_PulsingMicButton>
               decoration: BoxDecoration(
                 color: widget.color,
                 shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: widget.color.withValues(alpha: 0.32),
-                    blurRadius: 12,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
               ),
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 140),

@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -7,6 +10,7 @@ import '../../../../core/services/presence_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/chat_id_helper.dart';
 import '../../../../core/utils/date_formatter.dart';
+import '../../../../core/utils/zapi_toast.dart';
 import '../../../../core/widgets/shimmer_skeleton.dart';
 import '../../../../core/widgets/zapi_avatar.dart';
 import '../../../../core/widgets/zapi_mascot.dart';
@@ -31,7 +35,18 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
   final _searchController = TextEditingController();
   bool _isSearching = false;
   bool _showArchivedOnly = false;
+  bool _playedEntrance = false;
   String _searchQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_playedEntrance) {
+        setState(() => _playedEntrance = true);
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -74,14 +89,20 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 2, 20, 10),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.xs,
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                ),
                 child: Text(
                   displayName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 16,
+                  ),
                 ),
               ),
               const Divider(height: 1),
@@ -139,7 +160,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                   context.push('/chats/${chat.chatId}/profile');
                 },
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppSpacing.sm),
             ],
           ),
         );
@@ -211,10 +232,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
         return Consumer(
           builder: (context, ref, _) {
             final contactsAsync = ref.watch(contactsListProvider);
-            final isDark = Theme.of(context).brightness == Brightness.dark;
-            final secondaryText = isDark
-                ? AppColors.darkTextSecondary
-                : AppColors.lightTextSecondary;
+            final secondaryText = AppColors.textSecondary(context);
 
             return SafeArea(
               child: ConstrainedBox(
@@ -225,24 +243,30 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        AppSpacing.lg,
+                        AppSpacing.xs,
+                        AppSpacing.lg,
+                        AppSpacing.md,
+                      ),
                       child: Text(
                         'Nova conversa',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 18,
+                        ),
                       ),
                     ),
                     const Divider(height: 1),
                     Flexible(
                       child: contactsAsync.when(
                         loading: () => const Padding(
-                          padding: EdgeInsets.all(28),
+                          padding: EdgeInsets.all(AppSpacing.xl),
                           child: Center(child: CircularProgressIndicator()),
                         ),
                         error: (_, __) => Padding(
-                          padding: const EdgeInsets.all(24),
+                          padding: const EdgeInsets.all(AppSpacing.xl),
                           child: Text(
                             'Não foi possível carregar seus contatos.',
                             textAlign: TextAlign.center,
@@ -252,33 +276,33 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                         data: (contacts) {
                           if (contacts.isEmpty) {
                             return Padding(
-                              padding: const EdgeInsets.all(24),
+                              padding: const EdgeInsets.all(AppSpacing.xl),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   const ZapiMascot(
                                     mood: ZapiMascotMood.waiting,
-                                    size: 92,
+                                    size: 88,
                                   ),
-                                  const SizedBox(height: 12),
+                                  const SizedBox(height: AppSpacing.md),
                                   const Text(
                                     'Você ainda não adicionou contatos.',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 16,
                                     ),
                                   ),
-                                  const SizedBox(height: 6),
+                                  const SizedBox(height: AppSpacing.sm),
                                   Text(
                                     'Adicione alguém na aba Contatos para iniciar uma conversa.',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       color: secondaryText,
-                                      fontSize: 13.5,
+                                      fontSize: 13,
                                     ),
                                   ),
-                                  const SizedBox(height: 16),
+                                  const SizedBox(height: AppSpacing.lg),
                                   FilledButton.icon(
                                     onPressed: () {
                                       Navigator.pop(sheetCtx);
@@ -295,11 +319,17 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                           return ListView.separated(
                             shrinkWrap: true,
                             itemCount: contacts.length,
-                            separatorBuilder: (_, __) =>
-                                const Divider(indent: 74, height: 1),
+                            separatorBuilder: (_, __) => const Divider(
+                              indent: 76,
+                              height: 1,
+                            ),
                             itemBuilder: (context, index) {
                               final contact = contacts[index];
                               return ListTile(
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.lg,
+                                  vertical: AppSpacing.xs,
+                                ),
                                 leading: ZapiAvatar(
                                   displayName: contact.effectiveName,
                                   photoBase64: contact.photoBase64,
@@ -312,6 +342,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w600,
+                                    fontSize: 16,
                                   ),
                                 ),
                                 subtitle: Text(
@@ -322,7 +353,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     color: secondaryText,
-                                    fontSize: 13,
+                                    fontSize: 12,
                                   ),
                                 ),
                                 onTap: () {
@@ -349,7 +380,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
     );
   }
 
-  Widget _buildChatTile({
+  Widget _buildChatRow({
     required BuildContext context,
     required ChatThread chat,
     required String myUid,
@@ -357,7 +388,6 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
     required ChatPreferencesState prefs,
     required List<PendingMediaItem> pendingUploads,
     required bool hideReadReceipts,
-    required bool isDark,
     required Color secondaryText,
     required Color accentColor,
   }) {
@@ -368,9 +398,6 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
     final displayName = savedContact?.effectiveName ??
         threadProfile?.displayName ??
         'Contato Zapi';
-    final aboutText = (savedContact?.about.trim().isNotEmpty ?? false)
-        ? savedContact!.about.trim()
-        : (threadProfile?.about?.trim() ?? '');
     final photoBase64 = savedContact?.photoBase64 ?? threadProfile?.photoBase64;
     final photoUrl = savedContact?.photoUrl ?? threadProfile?.photoUrl;
     final unread = chat.unreadFor(myUid);
@@ -378,15 +405,16 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
     final sentByMe = chat.lastMessageSenderId == myUid;
     final isPinned = prefs.isPinned(chat.chatId);
     final isMuted = prefs.isMuted(chat.chatId);
+    final isArchived = prefs.isArchived(chat.chatId);
     final draft = prefs.draftFor(chat.chatId);
     final hasFailedUpload = pendingUploads.any((p) => p.isFailed);
     final hasActiveUpload =
         !hasFailedUpload && pendingUploads.any((p) => !p.isFailed);
 
-    return ListTile(
+    final rowContent = ListTile(
       contentPadding: const EdgeInsets.symmetric(
-        horizontal: 16,
-        vertical: 6,
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.sm,
       ),
       leading: ZapiAvatar(
         displayName: displayName,
@@ -402,205 +430,285 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w600,
                 fontSize: 16,
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: AppSpacing.sm),
           Text(
             DateFormatter.formatChatListTimestamp(chat.lastMessageAt),
             style: TextStyle(
               fontSize: 12,
-              fontWeight: unread > 0 ? FontWeight.w700 : FontWeight.w500,
+              fontWeight: unread > 0 ? FontWeight.w600 : FontWeight.w400,
               color: unread > 0 ? accentColor : secondaryText,
             ),
           ),
         ],
       ),
       subtitle: Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
+        padding: const EdgeInsets.only(top: AppSpacing.xs),
+        child: Row(
           children: [
-            if (aboutText.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 2),
-                child: Text(
-                  aboutText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: secondaryText.withValues(alpha: 0.85),
-                  ),
+            if (!isTyping &&
+                draft.isEmpty &&
+                !hasFailedUpload &&
+                !hasActiveUpload &&
+                sentByMe) ...[
+              MessageStatusIcon(
+                status: _parseThreadStatus(
+                  chat,
+                  hideReadReceipts: hideReadReceipts,
                 ),
+                size: 16,
               ),
-            Row(
-              children: [
-                if (!isTyping &&
-                    draft.isEmpty &&
-                    !hasFailedUpload &&
-                    !hasActiveUpload &&
-                    sentByMe) ...[
-                  MessageStatusIcon(
-                    status: _parseThreadStatus(
-                      chat,
-                      hideReadReceipts: hideReadReceipts,
+              const SizedBox(width: AppSpacing.xs),
+            ],
+            if (!isTyping &&
+                draft.isEmpty &&
+                !hasFailedUpload &&
+                !hasActiveUpload) ...[
+              Builder(
+                builder: (context) {
+                  final icon = _mediaPreviewIcon(chat);
+                  if (icon == null) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(right: AppSpacing.xs),
+                    child: Icon(
+                      icon,
+                      size: 15,
+                      color: secondaryText,
                     ),
-                    size: 16,
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                if (!isTyping &&
-                    draft.isEmpty &&
-                    !hasFailedUpload &&
-                    !hasActiveUpload) ...[
-                  Builder(
-                    builder: (context) {
-                      final icon = _mediaPreviewIcon(chat);
-                      if (icon == null) return const SizedBox.shrink();
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: Icon(
-                          icon,
-                          size: 15,
-                          color: secondaryText,
-                        ),
-                      );
-                    },
-                  ),
-                ],
-                if (!isTyping && hasFailedUpload) ...[
-                  Icon(
-                    Icons.error_outline_rounded,
-                    size: 15,
-                    color: Theme.of(context).colorScheme.error,
-                  ),
-                  const SizedBox(width: 4),
-                ] else if (!isTyping && hasActiveUpload) ...[
-                  Icon(
-                    Icons.cloud_upload_outlined,
-                    size: 15,
-                    color: accentColor,
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                Expanded(
-                  child: isTyping
+                  );
+                },
+              ),
+            ],
+            if (!isTyping && hasFailedUpload) ...[
+              Icon(
+                Icons.error_outline_rounded,
+                size: 15,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+            ] else if (!isTyping && hasActiveUpload) ...[
+              Icon(
+                Icons.cloud_upload_outlined,
+                size: 15,
+                color: AppColors.emerald,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+            ],
+            Expanded(
+              child: isTyping
+                  ? const Text(
+                      'digitando...',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.emerald,
+                      ),
+                    )
+                  : hasFailedUpload
                       ? Text(
-                          'digitando...',
+                          'Falha ao enviar mídia',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
-                            color: accentColor,
+                            color: Theme.of(context).colorScheme.error,
                           ),
                         )
-                      : hasFailedUpload
-                          ? Text(
-                              'Falha ao enviar mídia — toque para tentar novamente',
+                      : hasActiveUpload
+                          ? const Text(
+                              'Enviando mídia...',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 13.5,
+                                fontSize: 14,
                                 fontWeight: FontWeight.w600,
-                                color: Theme.of(context).colorScheme.error,
+                                color: AppColors.emerald,
                               ),
                             )
-                          : hasActiveUpload
-                              ? Text(
-                                  'Enviando mídia...',
+                          : draft.isNotEmpty
+                              ? Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text: 'Rascunho: ',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .error,
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text: draft.replaceAll('\n', ' '),
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: secondaryText,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                )
+                              : Text(
+                                  _cleanLastMessageLabel(chat.lastMessage),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: accentColor,
+                                    color: secondaryText,
                                   ),
-                                )
-                              : draft.isNotEmpty
-                                  ? Text.rich(
-                                      TextSpan(
-                                        children: [
-                                          TextSpan(
-                                            text: 'Rascunho: ',
-                                            style: TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w600,
-                                              color: accentColor,
-                                            ),
-                                          ),
-                                          TextSpan(
-                                            text: draft.replaceAll('\n', ' '),
-                                            style: TextStyle(
-                                              fontSize: 14,
-                                              color: secondaryText,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    )
-                                  : Text(
-                                      _cleanLastMessageLabel(chat.lastMessage),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        color: secondaryText,
-                                      ),
-                                    ),
-                ),
-                if (isMuted) ...[
-                  const SizedBox(width: 6),
-                  Icon(
-                    Icons.notifications_off_rounded,
-                    size: 15,
-                    color: secondaryText,
-                  ),
-                ],
-                if (isPinned) ...[
-                  const SizedBox(width: 6),
-                  Icon(
-                    Icons.push_pin_rounded,
-                    size: 15,
-                    color: secondaryText,
-                  ),
-                ],
-                if (unread > 0) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    constraints: const BoxConstraints(minWidth: 22),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: accentColor,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      unread > 99 ? '99+' : '$unread',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+                                ),
             ),
+            if (isMuted) ...[
+              const SizedBox(width: AppSpacing.xs),
+              Icon(
+                Icons.notifications_off_rounded,
+                size: 15,
+                color: secondaryText,
+              ),
+            ],
+            if (isPinned) ...[
+              const SizedBox(width: AppSpacing.xs),
+              Icon(
+                Icons.push_pin_rounded,
+                size: 15,
+                color: secondaryText,
+              ),
+            ],
+            if (unread > 0) ...[
+              const SizedBox(width: AppSpacing.sm),
+              Container(
+                constraints: const BoxConstraints(minWidth: 22),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: accentColor,
+                  borderRadius: BorderRadius.circular(AppRadii.pill),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  unread > 99 ? '99+' : '$unread',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onPrimary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
       onTap: () => context.push('/chats/${chat.chatId}'),
       onLongPress: () => _showChatActionsSheet(chat, displayName),
+    );
+
+    return Dismissible(
+      key: ValueKey('chat_row_${chat.chatId}_$isArchived'),
+      direction: _isSearching
+          ? DismissDirection.none
+          : DismissDirection.horizontal,
+      background: Container(
+        color: AppColors.surface2(context),
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+        child: Row(
+          children: [
+            Icon(
+              isArchived ? Icons.unarchive_rounded : Icons.archive_rounded,
+              color: AppColors.textPrimary(context),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Text(
+              isArchived ? 'Desarquivar' : 'Arquivar',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: AppColors.textPrimary(context),
+              ),
+            ),
+          ],
+        ),
+      ),
+      secondaryBackground: Container(
+        color: AppColors.surface2(context),
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            Text(
+              isMuted ? 'Reativar som' : 'Silenciar',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+                color: AppColors.textPrimary(context),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Icon(
+              isMuted
+                  ? Icons.notifications_active_rounded
+                  : Icons.notifications_off_rounded,
+              color: AppColors.textPrimary(context),
+            ),
+          ],
+        ),
+      ),
+      confirmDismiss: (direction) async {
+        unawaited(HapticFeedback.selectionClick());
+        if (direction == DismissDirection.endToStart) {
+          await ref
+              .read(chatPreferencesProvider.notifier)
+              .setChatMuted(chat.chatId, !isMuted);
+          if (mounted) {
+            ZapiToast.showInfo(
+              context,
+              !isMuted
+                  ? 'Conversa silenciada.'
+                  : 'Notificações da conversa reativadas.',
+            );
+          }
+          return false;
+        }
+        return true;
+      },
+      onDismissed: (direction) {
+        if (direction == DismissDirection.startToEnd) {
+          unawaited(
+            ref
+                .read(chatPreferencesProvider.notifier)
+                .setChatArchived(chat.chatId, !isArchived),
+          );
+          if (mounted) {
+            ZapiToast.showUndo(
+              context,
+              message: !isArchived
+                  ? 'Conversa arquivada'
+                  : 'Conversa movida para Conversas',
+              onUndo: () {
+                unawaited(
+                  ref
+                      .read(chatPreferencesProvider.notifier)
+                      .setChatArchived(chat.chatId, isArchived),
+                );
+              },
+            );
+          }
+        }
+      },
+      child: rowContent,
     );
   }
 
@@ -615,30 +723,31 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
     final chatsAsync = ref.watch(userChatsProvider);
     final contactsByUid = ref.watch(contactsByUidProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final secondaryText =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final accentColor = Theme.of(context).colorScheme.primary;
+    final secondaryText = AppColors.textSecondary(context);
+    final accentColor = AppColors.accentOf(context);
+    final borderColor = AppColors.border(context);
 
     final isServerConnected =
         ref.watch(serverConnectionProvider).value ?? true;
     final normalizedQuery = _searchQuery.trim().toLowerCase();
     final chats = chatsAsync.value;
+    final disableAnims = MediaQuery.disableAnimationsOf(context);
 
     Widget bodyContent;
     if (chats == null) {
       if (chatsAsync.hasError) {
         bodyContent = Center(
           child: Padding(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(AppSpacing.xl),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 const ZapiMascotWithBubble(
                   mood: ZapiMascotMood.waiting,
-                  mascotSize: 92,
+                  mascotSize: 88,
                   message: 'Ops! Tive um problema ao carregar suas conversas.',
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.lg),
                 FilledButton.icon(
                   onPressed: () => ref.invalidate(userChatsProvider),
                   icon: const Icon(Icons.refresh_rounded),
@@ -706,77 +815,105 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
       if (scopedChats.isEmpty && !showArchivedRow) {
         bodyContent = Center(
           child: Padding(
-            padding: const EdgeInsets.all(32),
-            child: ZapiMascotWithBubble(
-              mood: normalizedQuery.isNotEmpty
-                  ? ZapiMascotMood.excited
-                  : ZapiMascotMood.waiting,
-              mascotSize: 102,
-              message: normalizedQuery.isNotEmpty
-                  ? 'Não achei nenhuma conversa com "$normalizedQuery".'
-                  : (_showArchivedOnly
-                      ? 'Nenhuma conversa arquivada. Segure um chat para guardar aqui.'
-                      : 'Tudo quietinho por aqui! Toque em "Nova conversa" para começar.'),
+            padding: const EdgeInsets.all(AppSpacing.xl),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ZapiMascotWithBubble(
+                  mood: normalizedQuery.isNotEmpty
+                      ? ZapiMascotMood.excited
+                      : ZapiMascotMood.waiting,
+                  mascotSize: 96,
+                  message: normalizedQuery.isNotEmpty
+                      ? 'Não achei nenhuma conversa com "$normalizedQuery".'
+                      : (_showArchivedOnly
+                          ? 'Nenhuma conversa arquivada. Deslize um chat para guardar aqui.'
+                          : 'Tudo quietinho por aqui! Toque em + para começar uma conversa.'),
+                ),
+                if (normalizedQuery.isEmpty && !_showArchivedOnly) ...[
+                  const SizedBox(height: AppSpacing.lg),
+                  FilledButton.icon(
+                    onPressed: () => _openNewChatSheet(myUid),
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('Nova conversa'),
+                  ),
+                ],
+              ],
             ),
           ),
         );
       } else {
         final itemCount = scopedChats.length + (showArchivedRow ? 1 : 0);
-        bodyContent = ListView.separated(
-          padding: const EdgeInsets.only(bottom: 88),
-          itemCount: itemCount,
-          separatorBuilder: (_, __) => const SizedBox(height: 2),
-          itemBuilder: (context, index) {
-            if (showArchivedRow && index == 0) {
-              return ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 4,
-                ),
-                leading: Container(
-                  width: 46,
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: accentColor.withValues(alpha: 0.14),
-                    shape: BoxShape.circle,
+        bodyContent = AnimatedOpacity(
+          opacity: disableAnims || _playedEntrance ? 1.0 : 0.0,
+          duration: disableAnims
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          child: ListView.separated(
+            padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+            itemCount: itemCount,
+            separatorBuilder: (_, index) => Divider(
+              indent: (showArchivedRow && index == 0) ? 0 : 84,
+              height: 1,
+              thickness: 1,
+              color: borderColor,
+            ),
+            itemBuilder: (context, index) {
+              if (showArchivedRow && index == 0) {
+                return ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                    vertical: AppSpacing.sm,
                   ),
-                  child: Icon(
-                    Icons.archive_rounded,
-                    color: accentColor,
-                    size: 22,
+                  leading: Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: AppColors.surface2(context),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: borderColor),
+                    ),
+                    child: Icon(
+                      Icons.archive_rounded,
+                      color: AppColors.textPrimary(context),
+                      size: 22,
+                    ),
                   ),
-                ),
-                title: const Text(
-                  'Conversas arquivadas',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5),
-                ),
-                trailing: Text(
-                  '$archivedCount',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                    color: accentColor,
+                  title: const Text(
+                    'Arquivadas',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 16,
+                    ),
                   ),
-                ),
-                onTap: () => setState(() => _showArchivedOnly = true),
-              );
-            }
+                  trailing: Text(
+                    '$archivedCount',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                      color: secondaryText,
+                    ),
+                  ),
+                  onTap: () => setState(() => _showArchivedOnly = true),
+                );
+              }
 
-            final chat = scopedChats[showArchivedRow ? index - 1 : index];
-            return _buildChatTile(
-              context: context,
-              chat: chat,
-              myUid: myUid,
-              contactsByUid: contactsByUid,
-              prefs: prefs,
-              pendingUploads:
-                  uploadsByChat[chat.chatId] ?? const <PendingMediaItem>[],
-              hideReadReceipts: hideReadReceipts,
-              isDark: isDark,
-              secondaryText: secondaryText,
-              accentColor: accentColor,
-            );
-          },
+              final chat = scopedChats[showArchivedRow ? index - 1 : index];
+              return _buildChatRow(
+                context: context,
+                chat: chat,
+                myUid: myUid,
+                contactsByUid: contactsByUid,
+                prefs: prefs,
+                pendingUploads:
+                    uploadsByChat[chat.chatId] ?? const <PendingMediaItem>[],
+                hideReadReceipts: hideReadReceipts,
+                secondaryText: secondaryText,
+                accentColor: accentColor,
+              );
+            },
+          ),
         );
       }
     }
@@ -817,7 +954,13 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                         : null,
                   ),
                 )
-              : Text(_showArchivedOnly ? 'Arquivadas' : 'Zapi'),
+              : Text(
+                  _showArchivedOnly ? 'Arquivadas' : 'Conversas',
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
           leading: _isSearching
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
@@ -838,71 +981,34 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                 onPressed: _toggleSearch,
               ),
               IconButton(
-                tooltip: 'Configurações',
-                icon: const Icon(Icons.settings_rounded),
-                onPressed: () => context.push('/settings'),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: () => context.push('/profile'),
-                  child: ZapiAvatar(
-                    displayName: myUser?.displayName ?? 'Você',
-                    photoBase64: myUser?.photoBase64,
-                    photoUrl: myUser?.photoUrl,
-                    radius: 17,
-                  ),
-                ),
+                tooltip: 'Nova conversa',
+                icon: const Icon(Icons.add_rounded),
+                onPressed: () => _openNewChatSheet(myUid),
               ),
             ],
           ],
         ),
-        floatingActionButton: _showArchivedOnly
-            ? null
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (!_isSearching)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Tooltip(
-                        message: 'Falar com o Zapinho',
-                        child: ZapiMascot(
-                          mood: ZapiMascotMood.happy,
-                          size: 56,
-                          onTap: () => context.push('/zapinho'),
-                        ),
-                      ),
-                    ),
-                  FloatingActionButton.extended(
-                    onPressed: () => _openNewChatSheet(myUid),
-                    backgroundColor: accentColor,
-                    foregroundColor: Colors.white,
-                    tooltip: 'Nova conversa',
-                    icon: const Icon(Icons.chat_rounded),
-                    label: const Text(
-                      'Nova conversa',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ],
-              ),
         body: Column(
           children: [
             AnimatedSize(
-              duration: const Duration(milliseconds: 220),
+              duration: disableAnims
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
               child: isServerConnected
                   ? const SizedBox.shrink()
                   : Container(
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 7,
+                        horizontal: AppSpacing.lg,
+                        vertical: AppSpacing.sm,
                       ),
-                      color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+                      decoration: BoxDecoration(
+                        color: AppColors.warning.withValues(alpha: 0.14),
+                        border: Border(
+                          bottom: BorderSide(color: borderColor),
+                        ),
+                      ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
@@ -911,14 +1017,14 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                             height: 12,
                             child: CircularProgressIndicator(
                               strokeWidth: 1.8,
-                              color: Color(0xFFD97706),
+                              color: AppColors.warning,
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: AppSpacing.sm),
                           Text(
                             'Reconectando ao Zapi...',
                             style: TextStyle(
-                              fontSize: 12.5,
+                              fontSize: 12,
                               fontWeight: FontWeight.w600,
                               color: isDark
                                   ? const Color(0xFFFBBF24)

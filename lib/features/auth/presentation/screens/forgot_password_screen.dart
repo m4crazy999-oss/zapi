@@ -71,15 +71,14 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final secondaryText =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final secondaryText = AppColors.textSecondary(context);
+    final errorColor = Theme.of(context).colorScheme.error;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Recuperar senha')),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(AppSpacing.xl),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
@@ -88,36 +87,40 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const SizedBox(height: 12),
+                        const SizedBox(height: AppSpacing.md),
                         const Center(
                           child: ZapiMascotWithBubble(
                             mood: ZapiMascotMood.happy,
-                            mascotSize: 92,
+                            mascotSize: 88,
                             message:
                                 'Prontinho! Confira sua caixa de entrada e também o spam.',
                           ),
                         ),
-                        const SizedBox(height: 16),
-                        Text(
+                        const SizedBox(height: AppSpacing.lg),
+                        const Text(
                           'Solicitação enviada!',
                           textAlign: TextAlign.center,
-                          style:
-                              Theme.of(context).textTheme.titleLarge?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: AppSpacing.sm),
                         Text(
                           'Se houver uma conta cadastrada com ${_emailController.text.trim()}, você receberá um link para redefinir sua senha.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: secondaryText, height: 1.45),
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: secondaryText,
+                            height: 1.45,
+                          ),
                         ),
-                        const SizedBox(height: 24),
+                        const SizedBox(height: AppSpacing.xl),
                         FilledButton(
                           onPressed: () => context.pop(),
                           child: const Text('Voltar'),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: AppSpacing.md),
                         OutlinedButton(
                           onPressed: _submitting
                               ? null
@@ -139,27 +142,28 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                                   'Esqueceu sua senha? Digite seu e-mail que eu envio o link!',
                             ),
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: AppSpacing.xl),
                           if (_errorMessage != null) ...[
                             Container(
-                              padding: const EdgeInsets.all(12),
+                              padding: const EdgeInsets.all(AppSpacing.md),
                               decoration: BoxDecoration(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .error
-                                    .withValues(alpha: 0.1),
-                                borderRadius: BorderRadius.circular(12),
+                                color: errorColor.withValues(alpha: 0.1),
+                                borderRadius:
+                                    BorderRadius.circular(AppRadii.field),
+                                border: Border.all(
+                                  color: errorColor.withValues(alpha: 0.35),
+                                ),
                               ),
                               child: Text(
                                 _errorMessage!,
                                 style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w500,
+                                  color: errorColor,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 14),
+                            const SizedBox(height: AppSpacing.md),
                           ],
                           ZapiTextField(
                             controller: _emailController,
@@ -172,16 +176,18 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                             validator: Validators.validateEmail,
                             onFieldSubmitted: (_) => _submit(),
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: AppSpacing.xl),
                           FilledButton(
                             onPressed: _submitting ? null : _submit,
                             child: _submitting
-                                ? const SizedBox(
+                                ? SizedBox(
                                     width: 22,
                                     height: 22,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2.5,
-                                      color: Colors.white,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onPrimary,
                                     ),
                                   )
                                 : const Text('Enviar link de recuperação'),

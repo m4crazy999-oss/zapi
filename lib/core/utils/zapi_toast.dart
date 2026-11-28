@@ -19,11 +19,19 @@ class ZapiToast {
     messenger.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.fromLTRB(16, 0, 16, bottomOffset),
+        margin: EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          0,
+          AppSpacing.lg,
+          bottomOffset,
+        ),
         duration: const Duration(milliseconds: 2600),
-        elevation: 2,
+        elevation: 0,
         backgroundColor: isDark ? const Color(0xFF5C1D24) : AppColors.errorLight,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.field),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+        ),
         content: Row(
           children: [
             const Icon(
@@ -31,13 +39,13 @@ class ZapiToast {
               color: Colors.white,
               size: 19,
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: AppSpacing.md),
             Expanded(
               child: Text(
                 message,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 13.5,
+                  fontSize: 13,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -61,17 +69,25 @@ class ZapiToast {
     messenger.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.fromLTRB(16, 0, 16, bottomOffset),
+        margin: EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          0,
+          AppSpacing.lg,
+          bottomOffset,
+        ),
         duration: const Duration(milliseconds: 2400),
-        elevation: 2,
+        elevation: 0,
         backgroundColor:
             isDark ? AppColors.darkSurfaceAlt : AppColors.lightTextPrimary,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.field),
+          side: BorderSide(color: AppColors.border(context)),
+        ),
         content: Text(
           message,
           style: const TextStyle(
             color: Colors.white,
-            fontSize: 13.5,
+            fontSize: 13,
             fontWeight: FontWeight.w500,
           ),
         ),
@@ -94,17 +110,25 @@ class ZapiToast {
     return messenger.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.fromLTRB(16, 0, 16, bottomOffset),
+        margin: EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          0,
+          AppSpacing.lg,
+          bottomOffset,
+        ),
         duration: duration,
-        elevation: 2,
+        elevation: 0,
         backgroundColor:
             isDark ? AppColors.darkSurfaceAlt : AppColors.lightTextPrimary,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.field),
+          side: BorderSide(color: AppColors.border(context)),
+        ),
         content: Text(
           message,
           style: const TextStyle(
             color: Colors.white,
-            fontSize: 13.5,
+            fontSize: 13,
             fontWeight: FontWeight.w500,
           ),
         ),

@@ -59,9 +59,10 @@ class ChatComposerBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final secondaryText =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final accentColor = Theme.of(context).colorScheme.primary;
+    final secondaryText = AppColors.textSecondary(context);
+    final accentColor = AppColors.accentOf(context);
+    final borderColor = AppColors.border(context);
+    final fieldBg = AppColors.surface(context);
 
     return SafeArea(
       top: false,
@@ -74,223 +75,252 @@ class ChatComposerBar extends StatelessWidget {
         },
         onPointerUp: (_) => voiceController.handlePointerUpOrCancel(),
         onPointerCancel: (_) => voiceController.handlePointerUpOrCancel(),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isViewOnceMode)
-              Container(
-                margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-                padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-                decoration: BoxDecoration(
-                  color: accentColor.withValues(alpha: isDark ? 0.22 : 0.12),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: accentColor.withValues(alpha: 0.45),
+        child: Container(
+          decoration: BoxDecoration(
+            color: AppColors.background(context),
+            border: Border(
+              top: BorderSide(color: borderColor, width: 1),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isViewOnceMode)
+                Container(
+                  margin: const EdgeInsets.fromLTRB(
+                    AppSpacing.md,
+                    AppSpacing.sm,
+                    AppSpacing.md,
+                    0,
                   ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.looks_one_rounded,
-                      size: 18,
-                      color: accentColor,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Modo secreto ativo — próximo envio abre só 1 vez',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: isDark ? Colors.white : accentColor,
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.md,
+                    AppSpacing.xs,
+                    AppSpacing.xs,
+                    AppSpacing.xs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: fieldBg,
+                    borderRadius: BorderRadius.circular(AppRadii.field),
+                    border: Border.all(color: accentColor),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.looks_one_rounded,
+                        size: 18,
+                        color: accentColor,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          'Modo secreto ativo — próximo envio abre só 1 vez',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary(context),
+                          ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      tooltip: 'Desativar modo secreto',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: onCancelViewOnce,
-                      icon: const Icon(Icons.close_rounded, size: 17),
-                    ),
+                      IconButton(
+                        tooltip: 'Desativar modo secreto',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: onCancelViewOnce,
+                        icon: const Icon(Icons.close_rounded, size: 17),
+                      ),
+                    ],
+                  ),
+                ),
+              if (slashQuery != null && !voiceController.isActive)
+                ChatSlashCommandsBar(
+                  query: slashQuery!,
+                  onSelect: onSlashCommandSelected,
+                ),
+              if (replyingTo != null)
+                ReplyPreviewBar(
+                  quote: replyingTo!,
+                  onCancel: onCancelReply,
+                ),
+              AnimatedSwitcher(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                layoutBuilder: (currentChild, previousChildren) => Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.bottomCenter,
+                  children: [
+                    ...previousChildren,
+                    if (currentChild != null) currentChild,
                   ],
                 ),
-              ),
-            if (slashQuery != null && !voiceController.isActive)
-              ChatSlashCommandsBar(
-                query: slashQuery!,
-                onSelect: onSlashCommandSelected,
-              ),
-            if (replyingTo != null)
-              ReplyPreviewBar(
-                quote: replyingTo!,
-                onCancel: onCancelReply,
-              ),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 190),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              layoutBuilder: (currentChild, previousChildren) => Stack(
-                clipBehavior: Clip.none,
-                alignment: Alignment.bottomCenter,
-                children: [
-                  ...previousChildren,
-                  if (currentChild != null) currentChild,
-                ],
-              ),
-              transitionBuilder: (child, anim) => FadeTransition(
-                opacity: anim,
-                child: child,
-              ),
-              child: voiceController.isActive
-                  ? VoiceRecordingBar(
-                      key: ValueKey(
-                        voiceController.isPreviewing
-                            ? 'preview'
-                            : (voiceController.isLocked
-                                ? 'locked'
-                                : 'recording'),
-                      ),
-                      controller: voiceController,
-                    )
-                  : Padding(
-                      key: const ValueKey('composer'),
-                      padding: const EdgeInsets.fromLTRB(8, 8, 10, 10),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: textController,
-                              focusNode: focusNode,
-                              minLines: 1,
-                              maxLines: 5,
-                              textCapitalization: TextCapitalization.sentences,
-                              textInputAction: enterToSend
-                                  ? TextInputAction.send
-                                  : TextInputAction.newline,
-                              onSubmitted: enterToSend ? (_) => onSendText() : null,
-                              onTap: onFieldTap,
-                              onChanged: onTextChanged,
-                              decoration: InputDecoration(
-                                hintText: isViewOnceMode
-                                    ? 'Mensagem secreta (1x)...'
-                                    : 'Mensagem (digite / para comandos)',
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 12,
-                                ),
-                                prefixIcon: IconButton(
-                                  tooltip: showStickerTray
-                                      ? 'Teclado'
-                                      : 'Emojis e figurinhas',
-                                  onPressed: onToggleStickerTray,
-                                  icon: Icon(
-                                    showStickerTray
-                                        ? Icons.keyboard_rounded
-                                        : Icons.sentiment_satisfied_alt_rounded,
-                                    color: showStickerTray
-                                        ? AppColors.emerald
-                                        : secondaryText,
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
+                  child: child,
+                ),
+                child: voiceController.isActive
+                    ? VoiceRecordingBar(
+                        key: ValueKey(
+                          voiceController.isPreviewing
+                              ? 'preview'
+                              : (voiceController.isLocked
+                                  ? 'locked'
+                                  : 'recording'),
+                        ),
+                        controller: voiceController,
+                      )
+                    : Padding(
+                        key: const ValueKey('composer'),
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.sm,
+                          AppSpacing.sm,
+                          AppSpacing.md,
+                          AppSpacing.sm,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: textController,
+                                focusNode: focusNode,
+                                minLines: 1,
+                                maxLines: 5,
+                                textCapitalization: TextCapitalization.sentences,
+                                textInputAction: enterToSend
+                                    ? TextInputAction.send
+                                    : TextInputAction.newline,
+                                onSubmitted:
+                                    enterToSend ? (_) => onSendText() : null,
+                                onTap: onFieldTap,
+                                onChanged: onTextChanged,
+                                style: const TextStyle(fontSize: 16),
+                                decoration: InputDecoration(
+                                  hintText: isViewOnceMode
+                                      ? 'Mensagem secreta (1x)...'
+                                      : 'Mensagem',
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.xs,
+                                    vertical: AppSpacing.md,
                                   ),
-                                ),
-                                suffixIcon: IconButton(
-                                  tooltip: 'Anexos, enquete ou secreto',
-                                  onPressed: onOpenAttachMenu,
-                                  icon: Icon(
-                                    Icons.attach_file_rounded,
-                                    color: secondaryText,
+                                  prefixIcon: IconButton(
+                                    tooltip: showStickerTray
+                                        ? 'Teclado'
+                                        : 'Emojis e figurinhas',
+                                    onPressed: onToggleStickerTray,
+                                    icon: Icon(
+                                      showStickerTray
+                                          ? Icons.keyboard_rounded
+                                          : Icons.sentiment_satisfied_alt_rounded,
+                                      color: showStickerTray
+                                          ? accentColor
+                                          : secondaryText,
+                                    ),
                                   ),
-                                ),
-                                filled: true,
-                                fillColor: isDark
-                                    ? AppColors.darkSurfaceAlt
-                                    : AppColors.lightSurface,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(24),
-                                  borderSide: BorderSide.none,
-                                ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(24),
-                                  borderSide: BorderSide.none,
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(24),
-                                  borderSide: BorderSide.none,
+                                  suffixIcon: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        tooltip:
+                                            'Anexos, enquete, secreto ou spoiler',
+                                        onPressed: onOpenAttachMenu,
+                                        icon: Icon(
+                                          Icons.attach_file_rounded,
+                                          color: secondaryText,
+                                        ),
+                                      ),
+                                      if (!hasTextInput)
+                                        IconButton(
+                                          tooltip: 'Câmera e mídia',
+                                          onPressed: onOpenCamera,
+                                          icon: Icon(
+                                            Icons.camera_alt_rounded,
+                                            color: secondaryText,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  filled: true,
+                                  fillColor: isDark
+                                      ? AppColors.darkSurfaceAlt
+                                      : fieldBg,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadii.field,
+                                    ),
+                                    borderSide: BorderSide(color: borderColor),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadii.field,
+                                    ),
+                                    borderSide: BorderSide(color: borderColor),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadii.field,
+                                    ),
+                                    borderSide: BorderSide(color: borderColor),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          SizedBox(
-                            width: 44,
-                            height: 48,
-                            child: IconButton(
-                              tooltip: 'Câmera e mídia',
-                              onPressed: onOpenCamera,
-                              style: IconButton.styleFrom(
-                                backgroundColor: isDark
-                                    ? AppColors.darkSurfaceAlt
-                                    : AppColors.lightSurface,
-                                shape: const CircleBorder(),
-                              ),
-                              icon: Icon(
-                                Icons.camera_alt_rounded,
-                                color: secondaryText,
-                                size: 21,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          if (hasTextInput)
-                            SizedBox(
-                              width: 48,
-                              height: 48,
-                              child: FilledButton(
-                                style: FilledButton.styleFrom(
-                                  padding: EdgeInsets.zero,
-                                  shape: const CircleBorder(),
-                                  minimumSize: const Size(48, 48),
-                                ),
-                                onPressed: isSending ? null : onSendText,
-                                child: const Icon(
-                                  Icons.send_rounded,
-                                  size: 21,
-                                ),
-                              ),
-                            )
-                          else
-                            Listener(
-                              onPointerDown: (e) =>
-                                  voiceController.handlePointerDown(context, e),
-                              child: AnimatedScale(
-                                scale: voiceController.isHoldingMic ? 1.15 : 1.0,
-                                duration: const Duration(milliseconds: 110),
-                                curve: Curves.easeOutCubic,
-                                child: Container(
-                                  width: 48,
-                                  height: 48,
-                                  decoration: BoxDecoration(
-                                    color: accentColor,
-                                    shape: BoxShape.circle,
+                            const SizedBox(width: AppSpacing.sm),
+                            if (hasTextInput)
+                              SizedBox(
+                                width: 48,
+                                height: 48,
+                                child: FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    shape: const CircleBorder(),
+                                    minimumSize: const Size(48, 48),
                                   ),
+                                  onPressed: isSending ? null : onSendText,
                                   child: const Icon(
-                                    Icons.mic_rounded,
-                                    color: Colors.white,
-                                    size: 22,
+                                    Icons.send_rounded,
+                                    size: 21,
+                                  ),
+                                ),
+                              )
+                            else
+                              Listener(
+                                onPointerDown: (e) =>
+                                    voiceController.handlePointerDown(context, e),
+                                child: AnimatedScale(
+                                  scale:
+                                      voiceController.isHoldingMic ? 1.15 : 1.0,
+                                  duration: const Duration(milliseconds: 110),
+                                  curve: Curves.easeOutCubic,
+                                  child: Container(
+                                    width: 48,
+                                    height: 48,
+                                    decoration: BoxDecoration(
+                                      color: accentColor,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Icon(
+                                      Icons.mic_rounded,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onPrimary,
+                                      size: 22,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-            ),
-            if (showStickerTray && !voiceController.isActive)
-              StickerTray(
-                onEmojiSelected: onEmojiSelected,
-                onStickerSelected: onStickerSelected,
               ),
-          ],
+              if (showStickerTray && !voiceController.isActive)
+                StickerTray(
+                  onEmojiSelected: onEmojiSelected,
+                  onStickerSelected: onStickerSelected,
+                ),
+            ],
+          ),
         ),
       ),
     );

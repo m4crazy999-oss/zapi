@@ -248,6 +248,7 @@ class _AppLockOverlayState extends ConsumerState<AppLockOverlay> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: List.generate(4, (index) {
                         final filled = index < _pin.length;
+                        final accentColor = AppColors.accentOf(context);
                         return AnimatedContainer(
                           duration: const Duration(milliseconds: 140),
                           width: 16,
@@ -255,15 +256,13 @@ class _AppLockOverlayState extends ConsumerState<AppLockOverlay> {
                           margin: const EdgeInsets.symmetric(horizontal: 10),
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: filled
-                                ? AppColors.emerald
-                                : Colors.transparent,
+                            color: filled ? accentColor : Colors.transparent,
                             border: Border.all(
                               color: _errorText != null
                                   ? Theme.of(context).colorScheme.error
                                   : (filled
-                                      ? AppColors.emerald
-                                      : secondaryText.withValues(alpha: 0.45)),
+                                      ? accentColor
+                                      : AppColors.border(context)),
                               width: 2,
                             ),
                           ),
@@ -299,7 +298,7 @@ class _AppLockOverlayState extends ConsumerState<AppLockOverlay> {
                               ? _PadIconButton(
                                   tooltip: 'Usar biometria',
                                   icon: Icons.fingerprint_rounded,
-                                  color: AppColors.emerald,
+                                  color: AppColors.accentOf(context),
                                   onTap: _triggerDeviceAuth,
                                 )
                               : const SizedBox(width: 68, height: 68),
@@ -338,7 +337,11 @@ class _PinPad extends StatelessWidget {
         height: 68,
         child: Material(
           color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-          shape: const CircleBorder(),
+          shape: CircleBorder(
+            side: BorderSide(
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+            ),
+          ),
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: () => onDigit(label),
@@ -347,7 +350,7 @@ class _PinPad extends StatelessWidget {
                 label,
                 style: const TextStyle(
                   fontSize: 24,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),

@@ -1,6 +1,7 @@
-Segurança com KeyStore, proteção 1x anti-captura, verificação SHA-256 e melhorias de performance
-- Novo: PIN e bloqueio do app armazenados com criptografia AES-256-GCM no Android KeyStore e contador persistente de tentativas inválidas
-- Novo: Mensagens secretas 1x protegidas por FLAG_SECURE contra capturas de tela e consumo confirmado apenas após o carregamento completo da mídia
-- Novo: Verificação automática de integridade SHA-256 ao baixar atualizações do APK via GitHub Releases
-- Melhorado: Endpoint atualizado do Zapinho IA, Status com exclusão automática de contatos bloqueados, anonimização de perfil e limpeza de presença ao excluir a conta
-- Corrigido: Preservação de rascunho/citação em qualquer erro inesperado no envio, limpeza mais confiável de chunks ao apagar mensagens e leitura assíncrona de cache no feed de conversas
+Identidade visual renovada, navegação em 4 abas, remoção completa da IA e correções de mídia e testes
+- Novo: Sistema visual próprio com tokens centralizados (claro e escuro), bordas de 1 px sem sombras, 3 raios padronizados e tipografia limpa
+- Novo: Navegação inferior em 4 abas (Conversas, Status, Contatos e Eu), unificando Perfil e Configurações e eliminando engrenagens e atalhos duplicados
+- Novo: Mascote redesenhado como personagem animado nativo (CustomPaint em 2 tons de esmeralda, piscar, respiração, salto e rastreio leve do toque)
+- Removido: Todo o assistente com IA, menus inteligentes, rotas de assistente e regra /appConfig do Firestore
+- Melhorado: Agrupamento de bolhas consecutivas com chips de data, câmera dentro do campo vazio, barra horizontal no topo em Status, lista alfabética em Contatos e ações rápidas no perfil do contato
+- Corrigido: Forma de onda única por mensagem de áudio a partir dos bytes em cache, miniaturas corrompidas na galeria compartilhada, pluralização e pin_hasher_test.dart

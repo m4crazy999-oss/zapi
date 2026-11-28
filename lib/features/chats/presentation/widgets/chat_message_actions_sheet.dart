@@ -33,8 +33,6 @@ void showChatMessageActionsSheet({
   required VoidCallback onDeleteForEveryone,
   bool isPinned = false,
   VoidCallback? onTogglePin,
-  VoidCallback? onTranslateWithZapinho,
-  VoidCallback? onExplainWithZapinho,
 }) {
   unawaited(HapticFeedback.mediumImpact());
   final isMine = message.senderId == myUid;
@@ -83,7 +81,9 @@ void showChatMessageActionsSheet({
     context: context,
     showDragHandle: true,
     builder: (sheetContext) {
-      final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
+      final accentColor = AppColors.accentOf(sheetContext);
+      final surfaceAlt = AppColors.surface2(sheetContext);
+      final borderColor = AppColors.border(sheetContext);
       final myReaction = message.reactionFor(myUid);
 
       return SafeArea(
@@ -92,13 +92,18 @@ void showChatMessageActionsSheet({
           children: [
             if (!message.deletedForEveryone) ...[
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.xs,
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: kChatQuickReactions.map((emoji) {
                     final selected = myReaction == emoji;
                     return InkWell(
-                      borderRadius: BorderRadius.circular(24),
+                      borderRadius: BorderRadius.circular(AppRadii.pill),
                       onTap: () {
                         Navigator.pop(sheetContext);
                         onToggleReaction(emoji);
@@ -110,16 +115,12 @@ void showChatMessageActionsSheet({
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: selected
-                              ? AppColors.emerald.withValues(alpha: 0.2)
-                              : (isDark
-                                  ? AppColors.darkSurfaceAlt
-                                  : AppColors.lightSurfaceAlt),
-                          border: selected
-                              ? Border.all(
-                                  color: AppColors.emerald,
-                                  width: 1.4,
-                                )
-                              : null,
+                              ? accentColor.withValues(alpha: 0.16)
+                              : surfaceAlt,
+                          border: Border.all(
+                            color: selected ? accentColor : borderColor,
+                            width: selected ? 1.5 : 1,
+                          ),
                         ),
                         child: Text(
                           emoji,
@@ -188,7 +189,7 @@ void showChatMessageActionsSheet({
                   },
                 ),
               ],
-              if (message.text.trim().isNotEmpty && !message.isViewOnce) ...[
+              if (message.text.trim().isNotEmpty && !message.isViewOnce)
                 ListTile(
                   leading: const Icon(Icons.copy_rounded),
                   title: const Text('Copiar texto'),
@@ -198,31 +199,6 @@ void showChatMessageActionsSheet({
                     unawaited(HapticFeedback.selectionClick());
                   },
                 ),
-                if (onTranslateWithZapinho != null)
-                  ListTile(
-                    leading: const Icon(
-                      Icons.translate_rounded,
-                      color: AppColors.emerald,
-                    ),
-                    title: const Text('Traduzir com Zapinho'),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      onTranslateWithZapinho();
-                    },
-                  ),
-                if (onExplainWithZapinho != null)
-                  ListTile(
-                    leading: const Icon(
-                      Icons.auto_awesome_rounded,
-                      color: AppColors.emerald,
-                    ),
-                    title: const Text('Explicar com Zapinho'),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      onExplainWithZapinho();
-                    },
-                  ),
-              ],
             ],
             ListTile(
               leading: const Icon(Icons.delete_rounded),
@@ -250,7 +226,7 @@ void showChatMessageActionsSheet({
                   onDeleteForEveryone();
                 },
               ),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppSpacing.sm),
           ],
         ),
       );

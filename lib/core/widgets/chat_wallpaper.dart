@@ -82,7 +82,7 @@ class ChatWallpaperPreset {
 
   static const ChatWallpaperPreset minimalSolid = ChatWallpaperPreset(
     id: 'minimal_solid',
-    name: 'Liso Discreto',
+    name: 'Liso padrão',
     hasPattern: false,
     lightGradient: [AppColors.lightBackground, AppColors.lightBackground],
     darkGradient: [AppColors.darkBackground, AppColors.darkBackground],
@@ -92,20 +92,20 @@ class ChatWallpaperPreset {
   );
 
   static const List<ChatWallpaperPreset> all = [
+    minimalSolid,
     defaultPattern,
     emeraldMist,
     oceanCalm,
     warmSand,
     violetNight,
-    minimalSolid,
   ];
 
   static ChatWallpaperPreset fromId(String? id) {
-    if (id == null || id.isEmpty) return defaultPattern;
+    if (id == null || id.isEmpty) return minimalSolid;
     for (final preset in all) {
       if (preset.id == id) return preset;
     }
-    return defaultPattern;
+    return minimalSolid;
   }
 }
 

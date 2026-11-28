@@ -655,12 +655,6 @@ service cloud.firestore {
       }
     }
 
-    // Configuração pública de endpoints do app (ex.: URL do Zapinho IA), apenas leitura por usuários autenticados.
-    match /appConfig/{docId} {
-      allow get: if isSignedIn();
-      allow list, write: if false;
-    }
-
     // Nega qualquer acesso a coleções não declaradas explicitamente por padrão.
     match /{document=**} {
       allow read, write: if false;

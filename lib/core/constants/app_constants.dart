@@ -19,8 +19,6 @@ class AppConstants {
   static const String stickersSubcollection = 'stickers';
   static const String statusesCollection = 'statuses';
   static const String statusViewsSubcollection = 'views';
-  static const String appConfigCollection = 'appConfig';
-  static const String assistantConfigDoc = 'assistant';
 
   // Caminho para presença em tempo real
   static const String rtdbPresencePath = 'presence';

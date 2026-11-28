@@ -591,14 +591,11 @@ class _CreateStatusScreenState extends ConsumerState<CreateStatusScreen> {
                               end: Alignment.bottomRight,
                               colors: [c1, c2],
                             ),
-                            boxShadow: selected
-                                ? [
-                                    BoxShadow(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.7),
-                                      spreadRadius: 2,
-                                    ),
-                                  ]
+                            border: selected
+                                ? Border.all(
+                                    color: Colors.white,
+                                    width: 2.2,
+                                  )
                                 : null,
                           ),
                           child: selected
