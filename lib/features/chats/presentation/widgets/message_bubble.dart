@@ -4,10 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/services/chat_preferences_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/date_formatter.dart';
+import '../../../../core/widgets/rich_message_text.dart';
 import '../../../stickers/presentation/widgets/zapi_sticker_image.dart';
 import '../../domain/chat_message.dart';
 import 'audio_bubble_content.dart';
 import 'media_bubble_contents.dart';
+import 'poll_bubble_content.dart';
+import 'view_once_bubble_content.dart';
 
 class MessageStatusIcon extends StatelessWidget {
   const MessageStatusIcon({
@@ -75,6 +78,8 @@ class MessageBubble extends ConsumerWidget {
     this.onRetryUpload,
     this.onAudioStarted,
     this.onReactionTap,
+    this.onPollVote,
+    this.onViewOnceTap,
     this.highlightQuery = '',
     this.hideReadReceipts = false,
   });
@@ -91,6 +96,8 @@ class MessageBubble extends ConsumerWidget {
   final VoidCallback? onRetryUpload;
   final VoidCallback? onAudioStarted;
   final ValueChanged<String>? onReactionTap;
+  final ValueChanged<int>? onPollVote;
+  final VoidCallback? onViewOnceTap;
   final String highlightQuery;
   final bool hideReadReceipts;
 
@@ -100,48 +107,6 @@ class MessageBubble extends ConsumerWidget {
       return MessageStatus.delivered;
     }
     return raw;
-  }
-
-  Widget _buildHighlightedText({
-    required String text,
-    required TextStyle baseStyle,
-    required bool isDark,
-  }) {
-    final query = highlightQuery.trim();
-    if (query.isEmpty) {
-      return Text(text, style: baseStyle);
-    }
-
-    final lowerText = text.toLowerCase();
-    final lowerQuery = query.toLowerCase();
-    final spans = <TextSpan>[];
-    var start = 0;
-
-    while (start < text.length) {
-      final idx = lowerText.indexOf(lowerQuery, start);
-      if (idx < 0) {
-        spans.add(TextSpan(text: text.substring(start)));
-        break;
-      }
-      if (idx > start) {
-        spans.add(TextSpan(text: text.substring(start, idx)));
-      }
-      spans.add(
-        TextSpan(
-          text: text.substring(idx, idx + query.length),
-          style: TextStyle(
-            backgroundColor: isDark
-                ? const Color(0xFFFACC15).withValues(alpha: 0.38)
-                : const Color(0xFFFEF08A),
-            color: isDark ? Colors.white : AppColors.lightTextPrimary,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
-      start = idx + query.length;
-    }
-
-    return Text.rich(TextSpan(style: baseStyle, children: spans));
   }
 
   @override
@@ -181,8 +146,9 @@ class MessageBubble extends ConsumerWidget {
             : Colors.black.withValues(alpha: 0.05))
         : (isDark ? AppColors.darkSurfaceAlt : AppColors.lightSurfaceAlt);
 
-    final compactMedia =
-        (message.isImage || message.isVideo) && !message.deletedForEveryone;
+    final compactMedia = (message.isImage || message.isVideo) &&
+        !message.isViewOnce &&
+        !message.deletedForEveryone;
     final reactionCounts = message.deletedForEveryone
         ? const <String, int>{}
         : message.reactionCounts;
@@ -343,6 +309,27 @@ class MessageBubble extends ConsumerWidget {
                             ),
                           ],
                         )
+                      else if (message.isViewOnce)
+                        ViewOnceBubbleContent(
+                          message: message,
+                          isMine: isMine,
+                          currentUid: currentUid,
+                          peerUid: peerUid,
+                          isDark: isDark,
+                          textColor: textColor,
+                          secondaryText: secondaryText,
+                          onOpenOnce: onViewOnceTap,
+                        )
+                      else if (message.isPoll)
+                        PollBubbleContent(
+                          message: message,
+                          currentUid: currentUid,
+                          isMine: isMine,
+                          isDark: isDark,
+                          textColor: textColor,
+                          secondaryText: secondaryText,
+                          onVoteOption: onPollVote,
+                        )
                       else if (message.isImage)
                         ImageBubbleContent(
                           message: message,
@@ -386,14 +373,15 @@ class MessageBubble extends ConsumerWidget {
                           onAudioStarted: onAudioStarted,
                         )
                       else
-                        _buildHighlightedText(
+                        RichMessageText(
                           text: message.text,
+                          isDark: isDark,
+                          highlightQuery: highlightQuery,
                           baseStyle: TextStyle(
                             fontSize: messageFontSize,
                             height: 1.32,
                             color: textColor,
                           ),
-                          isDark: isDark,
                         ),
                       const SizedBox(height: 3),
                       Padding(

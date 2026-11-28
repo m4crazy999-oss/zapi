@@ -41,6 +41,7 @@ object ZapiMessageNotifier {
     private const val KEY_HIDE_PREVIEW = "notif_hide_preview"
     private const val KEY_APP_FOREGROUND = "app_foreground"
     private const val KEY_ACTIVE_CHAT_ID = "active_chat_id"
+    private const val KEY_MUTED_CHAT_IDS = "muted_chat_ids"
     private const val KEY_LAST_NOTIFIED_PREFIX = "last_notified_"
 
     @Volatile
@@ -85,6 +86,16 @@ object ZapiMessageNotifier {
             editor.putBoolean(KEY_HIDE_PREVIEW, hidePreview)
         }
         editor.apply()
+    }
+
+    fun setMutedChatIds(context: Context, chatIds: List<String>) {
+        val cleanSet = HashSet<String>(chatIds.filter { it.isNotBlank() })
+        prefs(context).edit().putStringSet(KEY_MUTED_CHAT_IDS, cleanSet).apply()
+    }
+
+    fun isChatMuted(context: Context, chatId: String): Boolean {
+        val saved = prefs(context).getStringSet(KEY_MUTED_CHAT_IDS, null) ?: return false
+        return saved.contains(chatId)
     }
 
     private fun selectedMessageChannelId(context: Context): String {
@@ -339,6 +350,7 @@ object ZapiMessageNotifier {
         markMessageNotified(context, chatId, msgId)
 
         if (!allowNotifyIfUnseen) return
+        if (isChatMuted(context, chatId)) return
 
         val inForeground = isAppForeground(context)
         val activeChat = getActiveChatId(context)

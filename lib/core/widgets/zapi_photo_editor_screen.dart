@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -10,20 +11,20 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../features/stickers/data/unicode_emoji_data.dart';
-import '../../features/stickers/domain/zapi_sticker.dart';
 import '../../features/stickers/presentation/providers/stickers_providers.dart';
-import '../../features/stickers/presentation/widgets/zapi_sticker_image.dart';
 import '../constants/app_constants.dart';
 import '../theme/app_colors.dart';
 import '../utils/zapi_toast.dart';
 import 'editor/editor_models.dart';
 import 'editor/editor_overlay_canvas.dart';
+import 'editor/editor_sticker_sheet.dart';
+import 'editor/interactive_crop_overlay.dart';
 
 enum _EditorTool {
   none,
   draw,
   crop,
+  filter,
 }
 
 class _EditablePhotoDoc {
@@ -38,6 +39,8 @@ class _EditablePhotoDoc {
   String caption;
 
   bool hasGeometryEdit = false;
+  PhotoFilterPreset filter = PhotoFilterPreset.original;
+  double brightness = 0.0;
 
   final List<DrawStroke> strokes = [];
   final List<DrawStroke> redoStrokes = [];
@@ -165,6 +168,8 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
           d.textOverlays.isNotEmpty ||
           d.stickerOverlays.isNotEmpty ||
           d.hasGeometryEdit ||
+          d.filter != PhotoFilterPreset.original ||
+          d.brightness.abs() >= 0.01 ||
           d.caption.trim().isNotEmpty,
     );
   }
@@ -240,7 +245,7 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
     picture.dispose();
 
     // Rotaciona coordenadas dos traços e overlays também
-    for (final stroke in doc.strokes) {
+    for (final stroke in [...doc.strokes, ...doc.redoStrokes]) {
       for (var i = 0; i < stroke.points.length; i++) {
         final pt = stroke.points[i];
         stroke.points[i] = Offset(1.0 - pt.dy, pt.dx);
@@ -298,7 +303,7 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
     // Remapeia traços e elementos para o novo quadro recortado
     final rw = _cropRect.width;
     final rh = _cropRect.height;
-    for (final stroke in doc.strokes) {
+    for (final stroke in [...doc.strokes, ...doc.redoStrokes]) {
       for (var i = 0; i < stroke.points.length; i++) {
         final pt = stroke.points[i];
         stroke.points[i] = Offset(
@@ -511,13 +516,22 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
       },
     );
 
+    void disposeControllerLater() {
+      unawaited(
+        Future<void>.delayed(
+          const Duration(milliseconds: 350),
+          controller.dispose,
+        ),
+      );
+    }
+
     if (confirmed != true || !mounted) {
-      controller.dispose();
+      disposeControllerLater();
       return;
     }
 
     final text = controller.text.trim();
-    controller.dispose();
+    disposeControllerLater();
     if (text.isEmpty) {
       if (editing != null) {
         setState(() {
@@ -551,11 +565,11 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
 
   Future<void> _openEmojiAndStickerSheet() async {
     final stickers = ref.read(allAvailableStickersProvider);
-    final selected = await showModalBottomSheet<_StickerPickerChoice>(
+    final selected = await showModalBottomSheet<EditorStickerChoice>(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.darkSurface,
-      builder: (_) => _EditorStickerSheet(customStickers: stickers),
+      builder: (_) => EditorStickerSheet(customStickers: stickers),
     );
     if (selected == null || !mounted) return;
 
@@ -637,11 +651,19 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
 
-    // 1. Imagem base
+    // 1. Imagem base (com filtro de cor e brilho selecionados)
+    final basePaint = Paint()..filterQuality = FilterQuality.high;
+    final activeColorFilter = PhotoFilterPreset.buildColorFilter(
+      doc.filter,
+      doc.brightness,
+    );
+    if (activeColorFilter != null) {
+      basePaint.colorFilter = activeColorFilter;
+    }
     canvas.drawImage(
       src,
       Offset.zero,
-      Paint()..filterQuality = FilterQuality.high,
+      basePaint,
     );
 
     // 2. Traços de desenho livre
@@ -834,6 +856,16 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
                     ),
                   ],
                   _EditorToolButton(
+                    icon: Icons.auto_fix_high_rounded,
+                    tooltip: 'Filtros e brilho',
+                    active: _tool == _EditorTool.filter,
+                    onTap: () => setState(() {
+                      _tool = _tool == _EditorTool.filter
+                          ? _EditorTool.none
+                          : _EditorTool.filter;
+                    }),
+                  ),
+                  _EditorToolButton(
                     icon: Icons.crop_rotate_rounded,
                     tooltip: 'Recortar e girar',
                     active: _tool == _EditorTool.crop,
@@ -1005,6 +1037,65 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
                 ),
               ),
 
+            // Controles contextuais de Filtros e Brilho
+            if (_tool == _EditorTool.filter)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      height: 38,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          for (final preset in PhotoFilterPreset.values)
+                            _CropChip(
+                              label: preset.label,
+                              selected: doc.filter == preset,
+                              onTap: () => setState(() => doc.filter = preset),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.brightness_6_rounded,
+                          size: 18,
+                          color: Colors.white70,
+                        ),
+                        Expanded(
+                          child: Slider(
+                            value: doc.brightness,
+                            min: -0.35,
+                            max: 0.35,
+                            activeColor: AppColors.emeraldBright,
+                            inactiveColor: Colors.white24,
+                            onChanged: (v) => setState(() => doc.brightness = v),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Redefinir filtro e brilho',
+                          onPressed: (doc.filter == PhotoFilterPreset.original &&
+                                  doc.brightness.abs() < 0.01)
+                              ? null
+                              : () => setState(() {
+                                    doc.filter = PhotoFilterPreset.original;
+                                    doc.brightness = 0.0;
+                                  }),
+                          icon: const Icon(
+                            Icons.refresh_rounded,
+                            size: 19,
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
             // Área principal da imagem com desenho, textos, emojis/figurinhas e recorte
             Expanded(
               child: Center(
@@ -1015,22 +1106,36 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
                       final cw = constraints.maxWidth;
                       final ch = constraints.maxHeight;
                       final baseUnit = math.min(cw, ch);
+                      final activeFilter = PhotoFilterPreset.buildColorFilter(
+                        doc.filter,
+                        doc.brightness,
+                      );
 
                       return Stack(
                         clipBehavior: Clip.none,
                         children: [
                           Positioned.fill(
-                            child: RawImage(
-                              image: img,
-                              fit: BoxFit.fill,
-                            ),
+                            child: activeFilter == null
+                                ? RawImage(
+                                    image: img,
+                                    fit: BoxFit.fill,
+                                  )
+                                : ColorFiltered(
+                                    colorFilter: activeFilter,
+                                    child: RawImage(
+                                      image: img,
+                                      fit: BoxFit.fill,
+                                    ),
+                                  ),
                           ),
                           // Camada de desenho livre
                           Positioned.fill(
-                            child: CustomPaint(
-                              painter: EditorStrokesPainter(
-                                strokes: doc.strokes,
-                                activeStroke: _activeStroke,
+                            child: ClipRect(
+                              child: CustomPaint(
+                                painter: EditorStrokesPainter(
+                                  strokes: doc.strokes,
+                                  activeStroke: _activeStroke,
+                                ),
                               ),
                             ),
                           ),
@@ -1268,7 +1373,7 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
                           // Grade interativa do modo Recorte
                           if (_tool == _EditorTool.crop)
                             Positioned.fill(
-                              child: _InteractiveCropOverlay(
+                              child: EditorInteractiveCropOverlay(
                                 rect: _cropRect,
                                 imageAspect: imgAspect,
                                 fixedAspect: _cropAspect,
@@ -1298,6 +1403,15 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
                   separatorBuilder: (_, __) => const SizedBox(width: 8),
                   itemBuilder: (context, index) {
                     final selected = index == _activeIndex;
+                    final thumbDoc = _docs[index];
+                    final thumbFilter = PhotoFilterPreset.buildColorFilter(
+                      thumbDoc.filter,
+                      thumbDoc.brightness,
+                    );
+                    final thumbRaw = RawImage(
+                      image: thumbDoc.baseImage,
+                      fit: BoxFit.cover,
+                    );
                     return GestureDetector(
                       onTap: () => _switchPhoto(index),
                       child: AnimatedContainer(
@@ -1313,10 +1427,12 @@ class _ZapiPhotoEditorScreenState extends ConsumerState<ZapiPhotoEditorScreen> {
                         ),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(selected ? 9 : 11),
-                          child: RawImage(
-                            image: _docs[index].baseImage,
-                            fit: BoxFit.cover,
-                          ),
+                          child: thumbFilter == null
+                              ? thumbRaw
+                              : ColorFiltered(
+                                  colorFilter: thumbFilter,
+                                  child: thumbRaw,
+                                ),
                         ),
                       ),
                     );
@@ -1477,437 +1593,6 @@ class _CropChip extends StatelessWidget {
         showCheckmark: false,
         onSelected: (_) => onTap(),
         visualDensity: VisualDensity.compact,
-      ),
-    );
-  }
-}
-
-class _InteractiveCropOverlay extends StatelessWidget {
-  const _InteractiveCropOverlay({
-    required this.rect,
-    required this.imageAspect,
-    required this.fixedAspect,
-    required this.onChanged,
-  });
-
-  final Rect rect; // normalizado 0..1
-  final double imageAspect;
-  final double? fixedAspect;
-  final ValueChanged<Rect> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final w = constraints.maxWidth;
-        final h = constraints.maxHeight;
-        final pxRect = Rect.fromLTWH(
-          rect.left * w,
-          rect.top * h,
-          rect.width * w,
-          rect.height * h,
-        );
-
-        void moveCrop(DragUpdateDetails d) {
-          final dx = d.delta.dx / w;
-          final dy = d.delta.dy / h;
-          final newLeft = (rect.left + dx).clamp(0.0, 1.0 - rect.width);
-          final newTop = (rect.top + dy).clamp(0.0, 1.0 - rect.height);
-          onChanged(Rect.fromLTWH(newLeft, newTop, rect.width, rect.height));
-        }
-
-        void dragCorner({
-          required bool leftSide,
-          required bool topSide,
-          required DragUpdateDetails d,
-        }) {
-          final dx = d.delta.dx / w;
-          final dy = d.delta.dy / h;
-          var l = rect.left;
-          var t = rect.top;
-          var r = rect.right;
-          var b = rect.bottom;
-
-          if (leftSide) {
-            l = (l + dx).clamp(0.0, r - 0.18);
-          } else {
-            r = (r + dx).clamp(l + 0.18, 1.0);
-          }
-
-          if (fixedAspect != null) {
-            final normRatio = fixedAspect! / imageAspect;
-            final newW = r - l;
-            var newH = newW / normRatio;
-            if (newH < 0.15) newH = 0.15;
-            if (topSide) {
-              t = (b - newH).clamp(0.0, b - 0.15);
-            } else {
-              b = (t + newH).clamp(t + 0.15, 1.0);
-            }
-          } else {
-            if (topSide) {
-              t = (t + dy).clamp(0.0, b - 0.15);
-            } else {
-              b = (b + dy).clamp(t + 0.15, 1.0);
-            }
-          }
-          onChanged(Rect.fromLTRB(l, t, r, b));
-        }
-
-        return Stack(
-          children: [
-            // Máscara escura fora do recorte
-            Positioned.fill(
-              child: CustomPaint(
-                painter: _CropMaskPainter(cropRect: pxRect),
-              ),
-            ),
-            // Área central arrastável
-            Positioned.fromRect(
-              rect: pxRect,
-              child: GestureDetector(
-                onPanUpdate: moveCrop,
-                child: Container(
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Colors.white, width: 2),
-                  ),
-                ),
-              ),
-            ),
-            // Alças dos 4 cantos
-            _CropHandle(
-              left: pxRect.left - 14,
-              top: pxRect.top - 14,
-              onDrag: (d) => dragCorner(leftSide: true, topSide: true, d: d),
-            ),
-            _CropHandle(
-              left: pxRect.right - 14,
-              top: pxRect.top - 14,
-              onDrag: (d) => dragCorner(leftSide: false, topSide: true, d: d),
-            ),
-            _CropHandle(
-              left: pxRect.left - 14,
-              top: pxRect.bottom - 14,
-              onDrag: (d) => dragCorner(leftSide: true, topSide: false, d: d),
-            ),
-            _CropHandle(
-              left: pxRect.right - 14,
-              top: pxRect.bottom - 14,
-              onDrag: (d) => dragCorner(leftSide: false, topSide: false, d: d),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _CropHandle extends StatelessWidget {
-  const _CropHandle({
-    required this.left,
-    required this.top,
-    required this.onDrag,
-  });
-
-  final double left;
-  final double top;
-  final ValueChanged<DragUpdateDetails> onDrag;
-
-  @override
-  Widget build(BuildContext context) {
-    return Positioned(
-      left: left,
-      top: top,
-      child: GestureDetector(
-        onPanUpdate: onDrag,
-        child: Container(
-          width: 28,
-          height: 28,
-          alignment: Alignment.center,
-          child: Container(
-            width: 14,
-            height: 14,
-            decoration: BoxDecoration(
-              color: AppColors.emeraldBright,
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 2),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CropMaskPainter extends CustomPainter {
-  const _CropMaskPainter({required this.cropRect});
-
-  final Rect cropRect;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final full = Path()..addRect(Offset.zero & size);
-    final hole = Path()..addRect(cropRect);
-    final masked = Path.combine(PathOperation.difference, full, hole);
-    canvas.drawPath(masked, Paint()..color = Colors.black.withValues(alpha: 0.6));
-
-    // Linhas de regra dos terços
-    final gridPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.32)
-      ..strokeWidth = 0.8;
-    for (var i = 1; i <= 2; i++) {
-      final x = cropRect.left + cropRect.width * (i / 3);
-      final y = cropRect.top + cropRect.height * (i / 3);
-      canvas.drawLine(
-        Offset(x, cropRect.top),
-        Offset(x, cropRect.bottom),
-        gridPaint,
-      );
-      canvas.drawLine(
-        Offset(cropRect.left, y),
-        Offset(cropRect.right, y),
-        gridPaint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _CropMaskPainter oldDelegate) {
-    return oldDelegate.cropRect != cropRect;
-  }
-}
-
-class _StickerPickerChoice {
-  const _StickerPickerChoice.emoji(this.emoji) : sticker = null;
-  const _StickerPickerChoice.sticker(this.sticker) : emoji = null;
-
-  final String? emoji;
-  final ZapiSticker? sticker;
-}
-
-class _EditorStickerSheet extends StatefulWidget {
-  const _EditorStickerSheet({required this.customStickers});
-
-  final List<ZapiSticker> customStickers;
-
-  @override
-  State<_EditorStickerSheet> createState() => _EditorStickerSheetState();
-}
-
-class _EditorStickerSheetState extends State<_EditorStickerSheet> {
-  int _tab = 0; // 0 = Emojis, 1 = Minhas figurinhas
-  int _catIdx = 0;
-  String? _skinTone;
-  String _search = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final cats = UnicodeEmojiCatalog.categories;
-    final query = _search.trim().toLowerCase();
-    final filteredEmojis = query.isEmpty
-        ? cats[_catIdx].items
-        : cats
-            .expand((c) => c.items)
-            .where((e) => e.keywords.toLowerCase().contains(query))
-            .toList();
-
-    return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.62,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: SegmentedButton<int>(
-                    showSelectedIcon: false,
-                    style: SegmentedButton.styleFrom(
-                      backgroundColor: AppColors.darkSurfaceAlt,
-                      foregroundColor: Colors.white70,
-                      selectedBackgroundColor: AppColors.emerald,
-                      selectedForegroundColor: Colors.white,
-                      side: BorderSide.none,
-                    ),
-                    segments: const [
-                      ButtonSegment(
-                        value: 0,
-                        icon: Icon(Icons.sentiment_satisfied_alt_rounded, size: 17),
-                        label: Text('Emojis'),
-                      ),
-                      ButtonSegment(
-                        value: 1,
-                        icon: Icon(Icons.sticky_note_2_rounded, size: 17),
-                        label: Text('Figurinhas'),
-                      ),
-                    ],
-                    selected: {_tab},
-                    onSelectionChanged: (s) => setState(() => _tab = s.first),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (_tab == 0) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      onChanged: (v) => setState(() => _search = v),
-                      style: const TextStyle(color: Colors.white),
-                      decoration: InputDecoration(
-                        hintText: 'Buscar emoji...',
-                        hintStyle: const TextStyle(color: Colors.white54),
-                        prefixIcon: const Icon(
-                          Icons.search_rounded,
-                          color: Colors.white54,
-                        ),
-                        isDense: true,
-                        filled: true,
-                        fillColor: AppColors.darkSurfaceAlt,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  PopupMenuButton<String?>(
-                    tooltip: 'Tom de pele',
-                    onSelected: (tone) => setState(() => _skinTone = tone),
-                    itemBuilder: (_) => [
-                      for (final t in UnicodeEmojiCatalog.skinTones)
-                        PopupMenuItem<String?>(
-                          value: t.modifier,
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 16,
-                                height: 16,
-                                decoration: BoxDecoration(
-                                  color: t.swatch,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Text(t.label),
-                            ],
-                          ),
-                        ),
-                    ],
-                    child: Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: UnicodeEmojiCatalog.skinTones
-                            .firstWhere(
-                              (t) => t.modifier == _skinTone,
-                              orElse: () => UnicodeEmojiCatalog.skinTones.first,
-                            )
-                            .swatch,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 1.5),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (query.isEmpty)
-              SizedBox(
-                height: 44,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  itemCount: cats.length,
-                  itemBuilder: (_, idx) {
-                    final selected = idx == _catIdx;
-                    return IconButton(
-                      tooltip: cats[idx].title,
-                      onPressed: () => setState(() => _catIdx = idx),
-                      icon: Icon(
-                        cats[idx].icon,
-                        color: selected
-                            ? AppColors.emeraldBright
-                            : Colors.white54,
-                      ),
-                    );
-                  },
-                ),
-              ),
-            Expanded(
-              child: GridView.builder(
-                padding: const EdgeInsets.all(12),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 7,
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                ),
-                itemCount: filteredEmojis.length,
-                itemBuilder: (_, idx) {
-                  final entry = filteredEmojis[idx];
-                  final glyph = UnicodeEmojiCatalog.applySkinTone(
-                    entry.emoji,
-                    _skinTone,
-                    supportsSkinTone: entry.supportsSkinTone,
-                  );
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => Navigator.pop(
-                      context,
-                      _StickerPickerChoice.emoji(glyph),
-                    ),
-                    child: Center(
-                      child: Text(glyph, style: const TextStyle(fontSize: 28)),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ] else ...[
-            Expanded(
-              child: widget.customStickers.isEmpty
-                  ? const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text(
-                          'Você ainda não criou figurinhas. Crie suas próprias figurinhas na conversa para usar por cima das fotos.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.white70),
-                        ),
-                      ),
-                    )
-                  : GridView.builder(
-                      padding: const EdgeInsets.all(14),
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 4,
-                        mainAxisSpacing: 12,
-                        crossAxisSpacing: 12,
-                      ),
-                      itemCount: widget.customStickers.length,
-                      itemBuilder: (_, idx) {
-                        final sticker = widget.customStickers[idx];
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: () => Navigator.pop(
-                            context,
-                            _StickerPickerChoice.sticker(sticker),
-                          ),
-                          child: ZapiStickerImage(
-                            dataBase64: sticker.dataBase64,
-                            mimeType: sticker.mimeType ?? 'image/webp',
-                            size: 72,
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ],
       ),
     );
   }

@@ -5,7 +5,6 @@ do repositório, pronto para enviar ao GitHub e compilar o APK via GitHub Action
 """
 
 import argparse
-import base64
 import datetime
 import hashlib
 import json
@@ -92,7 +91,6 @@ def build_zip(version_tag: str) -> None:
     zip_bytes = zip_path.read_bytes()
     size_bytes = len(zip_bytes)
     sha256_hex = hashlib.sha256(zip_bytes).hexdigest()
-    b64_payload = base64.b64encode(zip_bytes).decode("ascii")
 
     metadata = {
         "version": version_tag,
@@ -114,16 +112,6 @@ def build_zip(version_tag: str) -> None:
     src_release = src_data_dir / "releaseMeta.json"
     src_release.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
-    # Embute os bytes exatos do ZIP no bundle cliente para download via Blob sem passar pelo proxy de cookies.
-    src_zip_data = src_data_dir / "releaseZipData.ts"
-    src_zip_data.write_text(
-        "// Arquivo gerado automaticamente por zapi/scripts/build_release_zip.py.\n"
-        f"export const RELEASE_ZIP_FILE_NAME = {json.dumps(filename)};\n"
-        f"export const RELEASE_ZIP_SIZE_BYTES = {size_bytes};\n"
-        f"export const RELEASE_ZIP_BASE64 = {json.dumps(b64_payload)};\n",
-        encoding="utf-8",
-    )
-
     print(
         f"ZIP gerado: {zip_path} ({size_bytes} bytes, {len(included_files)} arquivos, sha256={sha256_hex[:12]})"
     )
@@ -131,7 +119,7 @@ def build_zip(version_tag: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Empacotar projeto Zapi em ZIP para GitHub Actions")
-    parser.add_argument("--version", default="etapa-6", help="Identificador da versão (ex.: etapa-6)")
+    parser.add_argument("--version", default="etapa-9", help="Identificador da versão (ex.: etapa-9)")
     args = parser.parse_args()
     build_zip(args.version)
 

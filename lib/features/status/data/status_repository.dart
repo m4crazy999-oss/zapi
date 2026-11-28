@@ -65,23 +65,26 @@ class StatusRepository {
     required List<AppContact> contacts,
     required StatusPrivacyMode privacyMode,
     required Set<String> customUids,
+    Set<String> blockedUids = const {},
   }) {
     final allowed = <String>{ownerUid};
     switch (privacyMode) {
       case StatusPrivacyMode.all:
         for (final c in contacts) {
-          allowed.add(c.contactUid);
+          if (!blockedUids.contains(c.contactUid)) {
+            allowed.add(c.contactUid);
+          }
         }
       case StatusPrivacyMode.favorites:
         for (final c in contacts) {
-          if (c.isFavorite) {
+          if (c.isFavorite && !blockedUids.contains(c.contactUid)) {
             allowed.add(c.contactUid);
           }
         }
       case StatusPrivacyMode.custom:
         final validContactIds = {for (final c in contacts) c.contactUid};
         for (final uid in customUids) {
-          if (validContactIds.contains(uid)) {
+          if (validContactIds.contains(uid) && !blockedUids.contains(uid)) {
             allowed.add(uid);
           }
         }
@@ -143,6 +146,7 @@ class StatusRepository {
       contacts: contacts,
       privacyMode: privacyMode,
       customUids: customUids,
+      blockedUids: owner.blockedUids.toSet(),
     );
 
     final docRef = _statusesRef.doc();
@@ -214,6 +218,7 @@ class StatusRepository {
       contacts: contacts,
       privacyMode: privacyMode,
       customUids: customUids,
+      blockedUids: owner.blockedUids.toSet(),
     );
 
     final docRef = _statusesRef.doc();
@@ -278,6 +283,7 @@ class StatusRepository {
       contacts: contacts,
       privacyMode: privacyMode,
       customUids: customUids,
+      blockedUids: owner.blockedUids.toSet(),
     );
 
     final docRef = _statusesRef.doc();

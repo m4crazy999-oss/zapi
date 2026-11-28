@@ -14,6 +14,7 @@ import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../contacts/domain/app_contact.dart';
 import '../../../contacts/presentation/providers/contacts_providers.dart';
 import '../../../profile/presentation/providers/profile_providers.dart';
+import '../../data/media_upload_manager.dart';
 import '../../domain/chat_message.dart';
 import '../../domain/chat_thread.dart';
 import '../providers/chats_providers.dart';
@@ -354,6 +355,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
     required String myUid,
     required Map<String, AppContact> contactsByUid,
     required ChatPreferencesState prefs,
+    required List<PendingMediaItem> pendingUploads,
     required bool hideReadReceipts,
     required bool isDark,
     required Color secondaryText,
@@ -377,6 +379,9 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
     final isPinned = prefs.isPinned(chat.chatId);
     final isMuted = prefs.isMuted(chat.chatId);
     final draft = prefs.draftFor(chat.chatId);
+    final hasFailedUpload = pendingUploads.any((p) => p.isFailed);
+    final hasActiveUpload =
+        !hasFailedUpload && pendingUploads.any((p) => !p.isFailed);
 
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(
@@ -434,7 +439,11 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
               ),
             Row(
               children: [
-                if (!isTyping && draft.isEmpty && sentByMe) ...[
+                if (!isTyping &&
+                    draft.isEmpty &&
+                    !hasFailedUpload &&
+                    !hasActiveUpload &&
+                    sentByMe) ...[
                   MessageStatusIcon(
                     status: _parseThreadStatus(
                       chat,
@@ -444,7 +453,10 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                   ),
                   const SizedBox(width: 4),
                 ],
-                if (!isTyping && draft.isEmpty) ...[
+                if (!isTyping &&
+                    draft.isEmpty &&
+                    !hasFailedUpload &&
+                    !hasActiveUpload) ...[
                   Builder(
                     builder: (context) {
                       final icon = _mediaPreviewIcon(chat);
@@ -460,6 +472,21 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                     },
                   ),
                 ],
+                if (!isTyping && hasFailedUpload) ...[
+                  Icon(
+                    Icons.error_outline_rounded,
+                    size: 15,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(width: 4),
+                ] else if (!isTyping && hasActiveUpload) ...[
+                  Icon(
+                    Icons.cloud_upload_outlined,
+                    size: 15,
+                    color: accentColor,
+                  ),
+                  const SizedBox(width: 4),
+                ],
                 Expanded(
                   child: isTyping
                       ? Text(
@@ -472,39 +499,61 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                             color: accentColor,
                           ),
                         )
-                      : draft.isNotEmpty
-                          ? Text.rich(
-                              TextSpan(
-                                children: [
-                                  TextSpan(
-                                    text: 'Rascunho: ',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      color: accentColor,
-                                    ),
-                                  ),
-                                  TextSpan(
-                                    text: draft.replaceAll('\n', ' '),
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      color: secondaryText,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            )
-                          : Text(
-                              _cleanLastMessageLabel(chat.lastMessage),
+                      : hasFailedUpload
+                          ? Text(
+                              'Falha ao enviar mídia — toque para tentar novamente',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 14,
-                                color: secondaryText,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: Theme.of(context).colorScheme.error,
                               ),
-                            ),
+                            )
+                          : hasActiveUpload
+                              ? Text(
+                                  'Enviando mídia...',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: accentColor,
+                                  ),
+                                )
+                              : draft.isNotEmpty
+                                  ? Text.rich(
+                                      TextSpan(
+                                        children: [
+                                          TextSpan(
+                                            text: 'Rascunho: ',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: accentColor,
+                                            ),
+                                          ),
+                                          TextSpan(
+                                            text: draft.replaceAll('\n', ' '),
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              color: secondaryText,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    )
+                                  : Text(
+                                      _cleanLastMessageLabel(chat.lastMessage),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        color: secondaryText,
+                                      ),
+                                    ),
                 ),
                 if (isMuted) ...[
                   const SizedBox(width: 6),
@@ -562,6 +611,7 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
     final myUser = ref.watch(currentUserProfileProvider).value;
     final hideReadReceipts = myUser?.hideReadReceipts ?? false;
     final prefs = ref.watch(chatPreferencesProvider);
+    final uploadsByChat = ref.watch(mediaUploadManagerProvider);
     final chatsAsync = ref.watch(userChatsProvider);
     final contactsByUid = ref.watch(contactsByUidProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -617,10 +667,21 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
                   savedContact?.username ?? threadProfile?.username ?? '';
               final about =
                   savedContact?.about ?? threadProfile?.about ?? '';
+              final draft = prefs.draftFor(chat.chatId);
+              final pendingUploads =
+                  uploadsByChat[chat.chatId] ?? const <PendingMediaItem>[];
               return displayName.toLowerCase().contains(normalizedQuery) ||
                   username.toLowerCase().contains(normalizedQuery) ||
                   about.toLowerCase().contains(normalizedQuery) ||
-                  chat.lastMessage.toLowerCase().contains(normalizedQuery);
+                  chat.lastMessage.toLowerCase().contains(normalizedQuery) ||
+                  draft.toLowerCase().contains(normalizedQuery) ||
+                  pendingUploads.any(
+                    (p) =>
+                        p.text.toLowerCase().contains(normalizedQuery) ||
+                        (p.fileName ?? '')
+                            .toLowerCase()
+                            .contains(normalizedQuery),
+                  );
             }).toList()
           : chats
               .where(
@@ -708,6 +769,8 @@ class _ChatsListScreenState extends ConsumerState<ChatsListScreen> {
               myUid: myUid,
               contactsByUid: contactsByUid,
               prefs: prefs,
+              pendingUploads:
+                  uploadsByChat[chat.chatId] ?? const <PendingMediaItem>[],
               hideReadReceipts: hideReadReceipts,
               isDark: isDark,
               secondaryText: secondaryText,

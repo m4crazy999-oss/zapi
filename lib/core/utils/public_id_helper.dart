@@ -46,4 +46,49 @@ class PublicIdHelper {
   static bool isValid(String input) {
     return _publicIdRegex.hasMatch(normalize(input));
   }
+
+  /// Extrai um ID ZP-XXXXXXXX ou @usuário de links `zapi://`, QR codes (`zapi:ZP-...`) ou mensagens coladas.
+  static String extractSearchIdentifier(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.scheme.toLowerCase() == 'zapi') {
+      final param =
+          uri.queryParameters['id'] ?? uri.queryParameters['user'] ?? '';
+      if (param.trim().isNotEmpty) {
+        return extractSearchIdentifier(param);
+      }
+      final tail = uri.pathSegments.isNotEmpty
+          ? uri.pathSegments.last
+          : uri.host;
+      if (tail.trim().isNotEmpty &&
+          tail.toLowerCase() != 'add' &&
+          tail.toLowerCase() != 'contact') {
+        return extractSearchIdentifier(tail);
+      }
+    }
+
+    final idMatch = RegExp(
+      r'ZP-?[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (idMatch != null) {
+      return normalize(idMatch.group(0)!);
+    }
+
+    final userMatch = RegExp(
+      r'@[a-z0-9._]{3,24}',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (userMatch != null) {
+      return userMatch.group(0)!.toLowerCase();
+    }
+
+    if (trimmed.toLowerCase().startsWith('zapi:')) {
+      return trimmed.substring(5).trim();
+    }
+
+    return trimmed;
+  }
 }

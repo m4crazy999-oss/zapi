@@ -85,6 +85,9 @@ jobs:
       - name: Analisar código Dart
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
+      - name: Executar testes unitários
+        run: flutter test
+
       - name: Compilar APK Release com versionamento automático
         run: |
           if [ -f android/gradlew ]; then chmod +x android/gradlew; fi
@@ -94,12 +97,15 @@ jobs:
             --build-name="$VERSION_NAME" \
             --build-number="$VERSION_CODE"
           cp build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/zapi-v${VERSION_NAME}.apk"
+          (cd build/app/outputs/flutter-apk && sha256sum "zapi-v${VERSION_NAME}.apk" > "zapi-v${VERSION_NAME}.apk.sha256")
 
       - name: Publicar APK como Artifact da execução
         uses: actions/upload-artifact@v4
         with:
           name: zapi-release-apk-v1.0.${{ github.run_number }}
-          path: build/app/outputs/flutter-apk/zapi-v1.0.${{ github.run_number }}.apk
+          path: |
+            build/app/outputs/flutter-apk/zapi-v1.0.${{ github.run_number }}.apk
+            build/app/outputs/flutter-apk/zapi-v1.0.${{ github.run_number }}.apk.sha256
           retention-days: 30
 
       - name: Publicar APK como GitHub Release
@@ -108,7 +114,9 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: Zapi v1.0.${{ github.run_number }}
           body_path: release_notes.md
-          files: build/app/outputs/flutter-apk/zapi-v1.0.${{ github.run_number }}.apk
+          files: |
+            build/app/outputs/flutter-apk/zapi-v1.0.${{ github.run_number }}.apk
+            build/app/outputs/flutter-apk/zapi-v1.0.${{ github.run_number }}.apk.sha256
           draft: false
           prerelease: false
 

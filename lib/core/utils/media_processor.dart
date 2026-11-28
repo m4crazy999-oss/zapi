@@ -369,7 +369,11 @@ class MediaProcessor {
       );
       chosenImage = resized;
       mainBytes = candidate;
-      if (candidate.length <= AppConstants.maxChatImageBytes) {
+      if (candidate.length <= AppConstants.maxChatImagePreferredBytes) {
+        break;
+      }
+      if (i == 1 && candidate.length <= AppConstants.maxChatImageBytes) {
+        // Mantém qualidade nítida (~700 KB..1.4 MB) enviando via blocos quando necessário.
         break;
       }
     }

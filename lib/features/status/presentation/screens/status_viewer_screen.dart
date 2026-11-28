@@ -496,8 +496,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
       text: status.replyPreviewLabel,
     );
 
+    final router = GoRouter.of(context);
     Navigator.pop(context);
-    context.push('/chats/$chatId', extra: quote);
+    router.push('/chats/$chatId', extra: quote);
   }
 
   @override
@@ -808,8 +809,9 @@ class _StatusViewerScreenState extends ConsumerState<StatusViewerScreen>
                                   group.ownerUid,
                                 );
                                 if (!mounted) return;
+                                final router = GoRouter.of(context);
                                 Navigator.pop(context);
-                                context.push('/chats/$chatId/profile');
+                                router.push('/chats/$chatId/profile');
                               }
                             },
                             itemBuilder: (context) => [

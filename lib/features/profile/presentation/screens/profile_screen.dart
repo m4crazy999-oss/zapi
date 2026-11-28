@@ -8,6 +8,7 @@ import '../../../../core/constants/app_constants.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/app_exceptions.dart';
 import '../../../../core/utils/image_helper.dart';
+import '../../../../core/utils/qr_code_encoder.dart';
 import '../../../../core/utils/validators.dart';
 import '../../../../core/utils/zapi_toast.dart';
 import '../../../../core/widgets/profile_banner.dart';
@@ -303,7 +304,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
-  Future<void> _copyIdentifier(String value, String label) async {
+  Future<void> _copyIdentifier(String value) async {
     await Clipboard.setData(ClipboardData(text: value));
     await HapticFeedback.lightImpact();
   }
@@ -331,6 +332,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           );
       if (!mounted) return;
       setState(() => _usernameAvailable = null);
+      ZapiToast.showInfo(context, 'Perfil salvo.');
     } on AppException catch (e) {
       if (!mounted) return;
       ZapiToast.showError(context, e.message);
@@ -346,6 +348,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void _showQrCodeDialog(AppUser user) {
     final codeValue =
         user.publicId.isNotEmpty ? user.publicId : '@${user.username}';
+    final qrPayload = 'zapi:$codeValue';
+    final qrMatrix = QrCodeEncoder.encode(qrPayload);
     showDialog<void>(
       context: context,
       builder: (dialogCtx) {
@@ -366,8 +370,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ),
                 ),
                 child: CustomPaint(
-                  size: const Size(184, 184),
-                  painter: _ZapiQrPainter(seedText: codeValue),
+                  size: const Size(192, 192),
+                  painter: _ZapiQrPainter(matrix: qrMatrix),
                 ),
               ),
               const SizedBox(height: 14),
@@ -406,7 +410,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           actions: [
             TextButton.icon(
               onPressed: () {
-                _copyIdentifier(codeValue, 'ID');
+                _copyIdentifier(codeValue);
                 ZapiToast.showInfo(dialogCtx, 'Código copiado.');
               },
               icon: const Icon(Icons.copy_rounded, size: 18),
@@ -717,7 +721,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                             child: OutlinedButton.icon(
                                               onPressed: () => _copyIdentifier(
                                                 user.publicId,
-                                                'ID',
                                               ),
                                               icon: const Icon(
                                                 Icons.copy_rounded,
@@ -798,7 +801,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                             child: OutlinedButton.icon(
                                               onPressed: () => _copyIdentifier(
                                                 '@${user.username}',
-                                                '@usuário',
                                               ),
                                               icon: const Icon(
                                                 Icons.copy_rounded,
@@ -938,64 +940,35 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 }
 
 class _ZapiQrPainter extends CustomPainter {
-  const _ZapiQrPainter({required this.seedText});
+  const _ZapiQrPainter({required this.matrix});
 
-  final String seedText;
-
-  static const int _gridSize = 21;
-
-  bool _inFinder(int r, int c) {
-    final topLeft = r < 7 && c < 7;
-    final topRight = r < 7 && c >= _gridSize - 7;
-    final bottomLeft = r >= _gridSize - 7 && c < 7;
-    return topLeft || topRight || bottomLeft;
-  }
-
-  bool _finderModule(int lr, int lc) {
-    if (lr == 0 || lr == 6 || lc == 0 || lc == 6) return true;
-    if (lr == 1 || lr == 5 || lc == 1 || lc == 5) return false;
-    return lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4;
-  }
+  final QrCodeMatrix matrix;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final module = size.width / _gridSize;
+    // Zona silenciosa de 2 módulos para leitura confiável em qualquer leitor QR.
+    const quietModules = 2;
+    final totalModules = matrix.size + quietModules * 2;
+    final module = size.width / totalModules;
     final paint = Paint()..color = const Color(0xFF111B21);
 
-    var hash = 0x811C9DC5;
-    for (final unit in seedText.codeUnits) {
-      hash ^= unit;
-      hash = (hash * 0x01000193) & 0x7FFFFFFF;
-    }
-
-    for (var r = 0; r < _gridSize; r++) {
-      for (var c = 0; c < _gridSize; c++) {
-        bool filled;
-        if (_inFinder(r, c)) {
-          final lr = r >= _gridSize - 7 ? r - (_gridSize - 7) : r;
-          final lc = c >= _gridSize - 7 ? c - (_gridSize - 7) : c;
-          filled = _finderModule(lr, lc);
-        } else if ((r == 7 && (c < 8 || c >= _gridSize - 8)) ||
-            (c == 7 && (r < 8 || r >= _gridSize - 8)) ||
-            (r == _gridSize - 8 && c < 8)) {
-          filled = false;
-        } else if (r == 6 || c == 6) {
-          filled = (r + c).isEven;
-        } else {
-          final bitSeed = (hash ^ (r * 73856093) ^ (c * 19349663)) & 0x7FFFFFFF;
-          filled = ((bitSeed >> 3) & 1) == 1;
-        }
-        if (filled) {
-          canvas.drawRect(
-            Rect.fromLTWH(c * module, r * module, module + 0.3, module + 0.3),
-            paint,
-          );
-        }
+    for (var r = 0; r < matrix.size; r++) {
+      for (var c = 0; c < matrix.size; c++) {
+        if (!matrix.isDark(r, c)) continue;
+        canvas.drawRect(
+          Rect.fromLTWH(
+            (c + quietModules) * module,
+            (r + quietModules) * module,
+            module + 0.35,
+            module + 0.35,
+          ),
+          paint,
+        );
       }
     }
   }
 
   @override
   bool shouldRepaint(covariant _ZapiQrPainter oldDelegate) =>
-      oldDelegate.seedText != seedText;
+      oldDelegate.matrix != matrix;
 }

@@ -110,6 +110,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         return '/chats';
       }
 
+      if (state.uri.scheme.toLowerCase() == 'zapi') {
+        final rawId = state.uri.queryParameters['id'] ??
+            state.uri.queryParameters['user'] ??
+            (state.uri.pathSegments.isNotEmpty
+                ? state.uri.pathSegments.last
+                : state.uri.host);
+        if (rawId.trim().isNotEmpty && rawId.toLowerCase() != 'add') {
+          return '/contacts/add?id=${Uri.encodeQueryComponent(rawId)}';
+        }
+        return '/contacts/add';
+      }
+
       return null;
     },
     routes: [
@@ -193,8 +205,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/contacts/add',
         parentNavigatorKey: rootNavigatorKey,
-        pageBuilder: (context, state) =>
-            _buildSmoothPage(state, const AddContactScreen()),
+        pageBuilder: (context, state) {
+          final idParam = state.uri.queryParameters['id'];
+          return _buildSmoothPage(
+            state,
+            AddContactScreen(initialIdentifier: idParam),
+          );
+        },
       ),
       GoRoute(
         path: '/profile',

@@ -2,6 +2,7 @@ package com.zapi.chat
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -11,13 +12,24 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.charset.StandardCharsets
+import java.security.KeyStore
 import java.util.UUID
 import java.util.concurrent.Executors
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
 
@@ -26,6 +38,9 @@ class MainActivity : FlutterActivity() {
         private const val MEDIA_BRIDGE_CHANNEL = "com.zapi.chat/media_bridge"
         private const val REQUEST_PICK_DOCUMENT = 9412
         private const val REQUEST_DEVICE_AUTH = 9413
+        private const val LOCK_PREFS_NAME = "zapi_secure_lock"
+        private const val LOCK_PREFS_KEY = "payload"
+        private const val LOCK_KEY_ALIAS = "zapi_pin_master_key"
     }
 
     private var methodChannel: MethodChannel? = null
@@ -186,6 +201,12 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "setMutedChatIds" -> {
+                    val chatIds = call.argument<List<String>>("chatIds") ?: emptyList()
+                    ZapiMessageNotifier.setMutedChatIds(this, chatIds)
+                    result.success(null)
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -195,7 +216,7 @@ class MainActivity : FlutterActivity() {
         bridge.setMethodCallHandler { call, result ->
             when (call.method) {
                 "pickDocument" -> {
-                    val maxBytes = (call.argument<Number>("maxBytes")?.toLong()) ?: (680L * 1024L)
+                    val maxBytes = (call.argument<Number>("maxBytes")?.toLong()) ?: (4096L * 1024L)
                     if (pendingDocResult != null) {
                         pendingDocResult?.success(null)
                         pendingDocResult = null
@@ -243,7 +264,7 @@ class MainActivity : FlutterActivity() {
                     val inputPath = call.argument<String>("inputPath") ?: ""
                     val startMs = call.argument<Number>("startMs")?.toLong() ?: 0L
                     val endMs = call.argument<Number>("endMs")?.toLong() ?: 0L
-                    val maxBytes = call.argument<Number>("maxBytes")?.toLong() ?: (700L * 1024L)
+                    val maxBytes = call.argument<Number>("maxBytes")?.toLong() ?: (3500L * 1024L)
                     val removeAudio = call.argument<Boolean>("removeAudio") ?: false
                     ioExecutor.execute {
                         ZapiVideoTranscoder.trimAndCompress(
@@ -294,6 +315,41 @@ class MainActivity : FlutterActivity() {
                         pendingAuthResult = null
                         result.success(false)
                     }
+                }
+
+                "setScreenSecure" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    mainHandler.post {
+                        if (enabled) {
+                            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        } else {
+                            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                    }
+                    result.success(true)
+                }
+
+                "readSecureLockData" -> {
+                    result.success(readEncryptedLockData())
+                }
+
+                "writeSecureLockData" -> {
+                    val payload = mapOf(
+                        "appLockEnabled" to (call.argument<Boolean>("appLockEnabled") ?: false),
+                        "appLockPinHash" to call.argument<String>("appLockPinHash"),
+                        "appLockUseDeviceBiometric" to (call.argument<Boolean>("appLockUseDeviceBiometric") ?: false),
+                        "failedAttempts" to (call.argument<Number>("failedAttempts")?.toInt() ?: 0),
+                        "lockoutUntilEpochMs" to call.argument<Number>("lockoutUntilEpochMs")?.toLong(),
+                    )
+                    result.success(writeEncryptedLockData(payload))
+                }
+
+                "clearSecureLockData" -> {
+                    getSharedPreferences(LOCK_PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .clear()
+                        .apply()
+                    result.success(true)
                 }
 
                 else -> result.notImplemented()
@@ -417,6 +473,96 @@ class MainActivity : FlutterActivity() {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             } catch (_: Exception) {
             }
+        }
+    }
+
+    private fun getOrCreateLockSecretKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = (keyStore.getEntry(LOCK_KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+        if (existing != null) return existing
+
+        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        val spec = KeyGenParameterSpec.Builder(
+            LOCK_KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+
+    private fun readEncryptedLockData(): Map<String, Any?>? {
+        val prefs = getSharedPreferences(LOCK_PREFS_NAME, Context.MODE_PRIVATE)
+        val encoded = prefs.getString(LOCK_PREFS_KEY, null) ?: return null
+        return try {
+            val parts = encoded.split(":", limit = 2)
+            if (parts.size != 2) {
+                prefs.edit().remove(LOCK_PREFS_KEY).apply()
+                return null
+            }
+            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            val ciphertext = Base64.decode(parts[1], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateLockSecretKey(), GCMParameterSpec(128, iv))
+            val plain = String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
+            val json = JSONObject(plain)
+            val lockoutValue = if (json.has("lockoutUntilEpochMs") && !json.isNull("lockoutUntilEpochMs")) {
+                json.optLong("lockoutUntilEpochMs")
+            } else {
+                null
+            }
+            val pinHash = if (json.has("appLockPinHash") && !json.isNull("appLockPinHash")) {
+                json.optString("appLockPinHash").takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            mapOf(
+                "appLockEnabled" to json.optBoolean("appLockEnabled", false),
+                "appLockPinHash" to pinHash,
+                "appLockUseDeviceBiometric" to json.optBoolean("appLockUseDeviceBiometric", false),
+                "failedAttempts" to json.optInt("failedAttempts", 0),
+                "lockoutUntilEpochMs" to lockoutValue,
+            )
+        } catch (_: Exception) {
+            prefs.edit().remove(LOCK_PREFS_KEY).apply()
+            null
+        }
+    }
+
+    private fun writeEncryptedLockData(data: Map<String, Any?>): Boolean {
+        return try {
+            val json = JSONObject().apply {
+                put("appLockEnabled", (data["appLockEnabled"] as? Boolean) ?: false)
+                val pinHash = data["appLockPinHash"] as? String
+                if (pinHash != null) {
+                    put("appLockPinHash", pinHash)
+                } else {
+                    put("appLockPinHash", JSONObject.NULL)
+                }
+                put("appLockUseDeviceBiometric", (data["appLockUseDeviceBiometric"] as? Boolean) ?: false)
+                put("failedAttempts", (data["failedAttempts"] as? Int) ?: 0)
+                val lockoutUntil = data["lockoutUntilEpochMs"] as? Long
+                if (lockoutUntil != null) {
+                    put("lockoutUntilEpochMs", lockoutUntil)
+                } else {
+                    put("lockoutUntilEpochMs", JSONObject.NULL)
+                }
+            }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateLockSecretKey())
+            val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+            val encrypted = cipher.doFinal(json.toString().toByteArray(StandardCharsets.UTF_8))
+            val bodyB64 = Base64.encodeToString(encrypted, Base64.NO_WRAP)
+            getSharedPreferences(LOCK_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(LOCK_PREFS_KEY, "$ivB64:$bodyB64")
+                .apply()
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 }

@@ -235,32 +235,121 @@ class _ZapinhoCloudPainter extends CustomPainter {
         break;
     }
 
-    // Capa de super-herói (tema Firebase) atrás do corpo
-    final capeScaleX = mood == ZapiMascotMood.speaking ||
-            mood == ZapiMascotMood.excited
-        ? 1.04 + math.sin(rad * 10) * 0.03
-        : 1.02 + math.sin(rad * 2) * 0.02;
-    canvas.save();
-    canvas.translate(80 * s, 70 * s);
-    canvas.scale(capeScaleX, 1.0);
-    canvas.translate(-80 * s, -70 * s);
+    // Capa de super-herói (tema Firebase) atrás do corpo com ondulação orgânica ao vento
+    final isResting = mood == ZapiMascotMood.resting;
+    final windAmp = switch (mood) {
+      ZapiMascotMood.speaking => 4.2 * s,
+      ZapiMascotMood.excited => 5.4 * s,
+      ZapiMascotMood.waiting => 2.6 * s,
+      ZapiMascotMood.happy => 3.0 * s,
+      ZapiMascotMood.resting => 0.0,
+    };
+    final windFreq = switch (mood) {
+      ZapiMascotMood.speaking || ZapiMascotMood.excited => 8.0,
+      ZapiMascotMood.waiting => 3.0,
+      _ => 2.0,
+    };
+
+    final waveL = isResting ? 0.0 : math.sin(rad * windFreq) * windAmp;
+    final waveMidL =
+        isResting ? 0.0 : math.sin(rad * windFreq - 1.1) * (windAmp * 0.72);
+    final waveC =
+        isResting ? 0.0 : math.sin(rad * windFreq - 2.1) * (windAmp * 0.65);
+    final waveMidR =
+        isResting ? 0.0 : math.sin(rad * windFreq - 3.0) * (windAmp * 0.72);
+    final waveR = isResting ? 0.0 : math.cos(rad * windFreq) * windAmp;
+
+    final leftTipX = (21.0 * s) + waveL * 0.85;
+    final leftTipY = (123.0 * s) - waveL * 0.45;
+    final rightTipX = (139.0 * s) + waveR * 0.85;
+    final rightTipY = (123.0 * s) + waveR * 0.45;
+
     final capePath = Path()
-      ..moveTo(44 * s, 70 * s)
-      ..cubicTo(31 * s, 86 * s, 24 * s, 103 * s, 24 * s, 120 * s)
-      ..quadraticBezierTo(52 * s, 114 * s, 80 * s, 118 * s)
-      ..quadraticBezierTo(108 * s, 114 * s, 136 * s, 120 * s)
-      ..cubicTo(136 * s, 103 * s, 129 * s, 86 * s, 116 * s, 70 * s)
+      ..moveTo(45 * s, 70 * s)
+      ..cubicTo(
+        (29 * s) + waveMidL * 0.45,
+        88 * s,
+        (20 * s) + waveL * 0.75,
+        106 * s,
+        leftTipX,
+        leftTipY,
+      )
+      ..quadraticBezierTo(
+        (51 * s) + waveMidL * 0.5,
+        (114 * s) + waveMidL * 0.55,
+        80 * s,
+        (119 * s) + waveC * 0.5,
+      )
+      ..quadraticBezierTo(
+        (109 * s) + waveMidR * 0.5,
+        (114 * s) + waveMidR * 0.55,
+        rightTipX,
+        rightTipY,
+      )
+      ..cubicTo(
+        (140 * s) + waveR * 0.75,
+        106 * s,
+        (131 * s) + waveMidR * 0.45,
+        88 * s,
+        115 * s,
+        70 * s,
+      )
       ..close();
+
     canvas.drawPath(
       capePath,
       Paint()
         ..shader = const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xFFF4511E), Color(0xFFBF360C)],
-        ).createShader(Rect.fromLTWH(24 * s, 70 * s, 112 * s, 50 * s)),
+          colors: [Color(0xFFFF7043), Color(0xFFF4511E), Color(0xFFBF360C)],
+          stops: [0.0, 0.45, 1.0],
+        ).createShader(Rect.fromLTWH(16 * s, 70 * s, 128 * s, 58 * s)),
     );
-    canvas.restore();
+
+    // Dobra interna luminosa acompanhando o movimento do vento
+    final capeFoldPath = Path()
+      ..moveTo(54 * s, 76 * s)
+      ..quadraticBezierTo(
+        (46 * s) + waveMidL * 0.6,
+        98 * s,
+        (40 * s) + waveL * 0.7,
+        (117 * s) + waveMidL * 0.4,
+      )
+      ..quadraticBezierTo(
+        (60 * s) + waveC * 0.35,
+        (114 * s) + waveC * 0.4,
+        (72 * s) + waveC * 0.3,
+        (118 * s) + waveC * 0.45,
+      )
+      ..quadraticBezierTo(
+        (65 * s) + waveMidL * 0.3,
+        98 * s,
+        62 * s,
+        78 * s,
+      )
+      ..close();
+    canvas.drawPath(
+      capeFoldPath,
+      Paint()..color = const Color(0xFFFFAB91).withValues(alpha: 0.24),
+    );
+
+    // Fechos dourados nos ombros da capa
+    final claspPaint = Paint()..color = const Color(0xFFFFD54F);
+    canvas.drawCircle(Offset(47 * s, 72.5 * s), 3.1 * s, claspPaint);
+    canvas.drawCircle(Offset(113 * s, 72.5 * s), 3.1 * s, claspPaint);
+
+    // Faíscas festivas ao redor quando está animado/empolgado
+    if (mood == ZapiMascotMood.excited) {
+      final sparkleAlpha = (0.45 + 0.55 * math.sin(rad * 6).abs()).clamp(0.0, 1.0);
+      final goldSparkle = Paint()
+        ..color = const Color(0xFFFFCA28).withValues(alpha: sparkleAlpha);
+      final mintSparkle = Paint()
+        ..color = const Color(0xFF32EEB6).withValues(alpha: sparkleAlpha);
+      _drawSparkleStar(canvas, Offset(21 * s, 35 * s), 5.2 * s, goldSparkle);
+      _drawSparkleStar(canvas, Offset(138 * s, 40 * s), 4.6 * s, mintSparkle);
+      canvas.drawCircle(Offset(132 * s, 24 * s), 2.3 * s, goldSparkle);
+    }
 
     // Perna esquerda minimalista
     canvas.save();
@@ -573,6 +662,26 @@ class _ZapinhoCloudPainter extends CustomPainter {
       );
     }
     canvas.restore();
+  }
+
+  void _drawSparkleStar(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    Paint paint,
+  ) {
+    final inner = radius * 0.32;
+    final star = Path()
+      ..moveTo(center.dx, center.dy - radius)
+      ..lineTo(center.dx + inner, center.dy - inner)
+      ..lineTo(center.dx + radius, center.dy)
+      ..lineTo(center.dx + inner, center.dy + inner)
+      ..lineTo(center.dx, center.dy + radius)
+      ..lineTo(center.dx - inner, center.dy + inner)
+      ..lineTo(center.dx - radius, center.dy)
+      ..lineTo(center.dx - inner, center.dy - inner)
+      ..close();
+    canvas.drawPath(star, paint);
   }
 
   @override

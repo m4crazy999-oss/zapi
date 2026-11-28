@@ -10,13 +10,17 @@ class AppConstants {
   static const String publicIdsCollection = 'publicIds';
   static const String privateSubcollection = 'private';
   static const String privateAccountDoc = 'account';
+  static const String privatePreferencesDoc = 'preferences';
   static const String contactsSubcollection = 'contacts';
   static const String chatsCollection = 'chats';
   static const String messagesSubcollection = 'messages';
   static const String mediaSubcollection = 'media';
+  static const String mediaChunksSubcollection = 'chunks';
   static const String stickersSubcollection = 'stickers';
   static const String statusesCollection = 'statuses';
   static const String statusViewsSubcollection = 'views';
+  static const String appConfigCollection = 'appConfig';
+  static const String assistantConfigDoc = 'assistant';
 
   // Caminho para presença em tempo real
   static const String rtdbPresencePath = 'presence';
@@ -59,7 +63,8 @@ class AppConstants {
   static const int thumbnailMaxDimension = 320;
   static const int thumbnailJpegQuality = 72;
   static const int maxThumbnailBytes = 26 * 1024;
-  static const int maxChatImageBytes = 700 * 1024;
+  static const int maxChatImagePreferredBytes = 700 * 1024;
+  static const int maxChatImageBytes = 1400 * 1024;
 
   // Limites de Status (expiração em 24h)
   static const int maxStatusTextLength = 500;
@@ -74,11 +79,18 @@ class AppConstants {
 
   static const int audioBitRate = 64000;
   static const int audioSampleRate = 44100;
-  static const Duration maxAudioDuration = Duration(minutes: 3);
-  static const int maxChatAudioBytes = 900 * 1024;
-  static const int maxChatFileBytes = 680 * 1024;
-  static const int maxChatVideoBytes = 700 * 1024;
-  static const int maxFirestoreMediaBase64Chars = 980000;
+  static const Duration maxAudioDuration = Duration(minutes: 4);
+  static const int maxChatAudioBytes = 2 * 1024 * 1024;
+  static const int maxChatFileBytes = 4 * 1024 * 1024;
+  static const int maxChatVideoBytes = 3500 * 1024;
+
+  // Fatiamento de mídia no Firestore Spark: mantém 1 doc quando <= 880 KB em base64
+  // e divide mídias maiores em blocos de 700 KB (até ~4 MB binário / ~5.6 MB base64).
+  static const int firestoreMediaSingleDocMaxBase64Chars = 880000;
+  static const int firestoreMediaChunkSizeChars = 700000;
+  static const int firestoreMediaMaxChunks = 10;
+  static const int maxFirestoreMediaBase64Chars =
+      firestoreMediaChunkSizeChars * firestoreMediaMaxChunks;
 
   static const int stickerSizePx = 512;
   static const int maxStickerBytes = 100 * 1024;

@@ -100,6 +100,7 @@ class _ZapiAppState extends ConsumerState<ZapiApp> with WidgetsBindingObserver {
       unawaited(_initializeUserSession(user.uid));
     } else if (!next.isLoading) {
       _activeSessionUid = null;
+      ref.read(chatPreferencesProvider.notifier).clearCloudBinding();
       ref.read(appLockControllerProvider.notifier).unlock();
       ref.read(presenceServiceProvider).unbind();
       unawaited(ref.read(notificationServiceProvider).clearSession());
@@ -109,6 +110,13 @@ class _ZapiAppState extends ConsumerState<ZapiApp> with WidgetsBindingObserver {
   Future<void> _initializeUserSession(String uid) async {
     await ref.read(authRepositoryProvider).migrateAccountPrivacyIfNeeded();
     if (!mounted || _activeSessionUid != uid) return;
+
+    unawaited(
+      ref.read(chatPreferencesProvider.notifier).syncWithCloud(
+            ref.read(firebaseFirestoreProvider),
+            uid,
+          ),
+    );
 
     final profile = ref.read(currentUserProfileProvider).value;
     await ref

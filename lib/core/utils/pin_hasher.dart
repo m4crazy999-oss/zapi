@@ -6,6 +6,7 @@ class PinHasher {
   PinHasher._();
 
   static const int _saltLength = 16;
+  static const int defaultIterations = 5000;
 
   static String createSaltedHash(String pin) {
     final rng = Random.secure();
@@ -13,23 +14,56 @@ class PinHasher {
       List<int>.generate(_saltLength, (_) => rng.nextInt(256)),
     );
     final saltB64 = base64UrlEncode(saltBytes);
-    final digest = _sha256Hex('$saltB64:$pin');
-    return '$saltB64:$digest';
+    final digest = _stretchedDigest(saltB64, pin, defaultIterations);
+    return 'v2:$saltB64:$defaultIterations:$digest';
+  }
+
+  static bool needsUpgrade(String? storedHash) {
+    if (storedHash == null) return false;
+    return !storedHash.startsWith('v2:');
   }
 
   static bool verifyPin(String pin, String? storedHash) {
     if (storedHash == null || !storedHash.contains(':')) return false;
     final parts = storedHash.split(':');
-    if (parts.length != 2) return false;
-    final saltB64 = parts[0];
-    final expectedDigest = parts[1];
-    final actualDigest = _sha256Hex('$saltB64:$pin');
+
+    String actualDigest;
+    String expectedDigest;
+
+    if (parts.length == 4 && parts[0] == 'v2') {
+      final saltB64 = parts[1];
+      final iterations = int.tryParse(parts[2]);
+      if (saltB64.isEmpty ||
+          iterations == null ||
+          iterations < 1 ||
+          iterations > 100000) {
+        return false;
+      }
+      expectedDigest = parts[3];
+      actualDigest = _stretchedDigest(saltB64, pin, iterations);
+    } else if (parts.length == 2) {
+      // Compatibilidade com hashes v1 anteriores.
+      final saltB64 = parts[0];
+      expectedDigest = parts[1];
+      actualDigest = _sha256Hex('$saltB64:$pin');
+    } else {
+      return false;
+    }
+
     if (actualDigest.length != expectedDigest.length) return false;
     var diff = 0;
     for (var i = 0; i < actualDigest.length; i++) {
       diff |= actualDigest.codeUnitAt(i) ^ expectedDigest.codeUnitAt(i);
     }
     return diff == 0;
+  }
+
+  static String _stretchedDigest(String saltB64, String pin, int iterations) {
+    var current = _sha256Hex('$saltB64:$pin');
+    for (var i = 1; i < iterations; i++) {
+      current = _sha256Hex('$current:$saltB64:$pin');
+    }
+    return current;
   }
 
   static int _rotr(int x, int n) => ((x >>> n) | (x << (32 - n))) & 0xffffffff;

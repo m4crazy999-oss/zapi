@@ -23,7 +23,6 @@ import '../../../../core/utils/chat_id_helper.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/utils/zapi_toast.dart';
 import '../../../../core/widgets/chat_wallpaper.dart';
-import '../../../../core/widgets/zapi_avatar.dart';
 import '../../../../core/widgets/zapi_camera_screen.dart';
 import '../../../../core/widgets/zapi_mascot.dart';
 import '../../../../core/widgets/zapi_photo_editor_screen.dart';
@@ -34,17 +33,22 @@ import '../../../contacts/presentation/providers/contacts_providers.dart';
 import '../../../profile/presentation/providers/profile_providers.dart';
 import '../../../stickers/domain/zapi_sticker.dart';
 import '../../../stickers/presentation/providers/stickers_providers.dart';
-import '../../../stickers/presentation/widgets/sticker_tray.dart';
 import '../../data/chats_repository.dart';
 import '../../data/media_upload_manager.dart';
 import '../../domain/chat_message.dart';
 import '../../domain/chat_thread.dart';
 import '../providers/chats_providers.dart';
+import '../widgets/chat_app_bar.dart';
 import '../widgets/chat_audio_mini_bar.dart';
+import '../widgets/chat_composer_bar.dart';
 import '../widgets/chat_forward_sheet.dart';
 import '../widgets/chat_message_actions_sheet.dart';
+import '../widgets/chat_pinned_banner.dart';
+import '../widgets/chat_poll_sheet.dart';
+import '../widgets/chat_slash_commands_bar.dart';
+import '../widgets/chat_zapinho_sheet.dart';
 import '../widgets/message_bubble.dart';
-import '../widgets/reply_preview_bar.dart';
+import '../widgets/view_once_bubble_content.dart';
 import '../widgets/voice_recorder_bar.dart';
 import 'fullscreen_image_viewer.dart';
 import 'fullscreen_video_viewer.dart';
@@ -80,11 +84,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   bool _hasTextInput = false;
   bool _showStickerTray = false;
   bool _isSearching = false;
+  bool _isViewOnceMode = false;
   bool _draftLoaded = false;
   String _searchQuery = '';
   int _searchMatchIndex = 0;
   int _lastVisibleCount = 0;
   String? _lastMarkedReadMsgId;
+  String? _slashQuery;
 
   Timer? _typingTimer;
   Timer? _draftTimer;
@@ -102,6 +108,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   String get _myUid => ref.read(firebaseAuthProvider).currentUser?.uid ?? '';
 
   String get _peerUid {
+    if (_myUid.isEmpty) return '';
     final parts = widget.chatId.split('_');
     if (parts.length == 2) {
       return parts[0] == _myUid ? parts[1] : parts[0];
@@ -136,7 +143,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
-  void _applyInitialDraft(ChatPreferencesState prefs) {
+  void _applyInitialDraft(ChatPreferencesState prefs, {bool notify = false}) {
     if (_draftLoaded || !prefs.isLoaded) return;
     _draftLoaded = true;
     final savedDraft = prefs.draftFor(widget.chatId);
@@ -144,7 +151,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _textController.text = savedDraft;
       _textController.selection =
           TextSelection.collapsed(offset: savedDraft.length);
-      _hasTextInput = true;
+      if (notify) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            setState(() => _hasTextInput = true);
+          }
+        });
+      } else {
+        _hasTextInput = true;
+      }
     }
   }
 
@@ -185,42 +200,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     super.dispose();
   }
 
-  void _hideMessageOptimistically(String messageId) {
-    if (_myUid.isEmpty) return;
-    _pendingHideTimers[messageId]?.cancel();
-    setState(() {
-      _pendingHideMessageIds.add(messageId);
-    });
-
-    final timer = Timer(const Duration(seconds: 3), () async {
-      _pendingHideTimers.remove(messageId);
-      try {
-        await _chatsRepository.deleteMessageForMe(
-          chatId: widget.chatId,
-          messageId: messageId,
-          uid: _myUid,
-        );
-      } on AppException catch (e) {
-        if (!mounted) return;
-        setState(() => _pendingHideMessageIds.remove(messageId));
-        ZapiToast.showError(context, e.message, bottomOffset: 80);
-      }
-    });
-    _pendingHideTimers[messageId] = timer;
-
-    ZapiToast.showUndo(
-      context,
-      message: 'Mensagem apagada para você',
-      bottomOffset: 80,
-      onUndo: () {
-        _pendingHideTimers.remove(messageId)?.cancel();
-        if (mounted) {
-          setState(() => _pendingHideMessageIds.remove(messageId));
-        }
-      },
-    );
-  }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
@@ -242,9 +221,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (nearBottom != _isAtBottom) {
       setState(() {
         _isAtBottom = nearBottom;
-        if (nearBottom) {
-          _hasNewBelow = false;
-        }
+        if (nearBottom) _hasNewBelow = false;
       });
     }
 
@@ -258,10 +235,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
+  String? _computeSlashQuery(String value) {
+    final trimmedLeft = value.trimLeft();
+    if (!trimmedLeft.startsWith('/')) return null;
+    if (trimmedLeft.contains(' ') || trimmedLeft.contains('\n')) return null;
+    return trimmedLeft;
+  }
+
   void _onTextChanged(String value) {
     final hasText = value.trim().isNotEmpty;
-    if (hasText != _hasTextInput) {
-      setState(() => _hasTextInput = hasText);
+    final nextSlash = _computeSlashQuery(value);
+    if (hasText != _hasTextInput || nextSlash != _slashQuery) {
+      setState(() {
+        _hasTextInput = hasText;
+        _slashQuery = nextSlash;
+      });
     }
 
     _draftTimer?.cancel();
@@ -312,10 +300,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   AppUser _resolveEffectivePeer(AppUser? peerUser, ChatThread? thread) {
+    final contact = ref.read(contactsByUidProvider)[_peerUid];
+    final profile = thread?.profileFor(_peerUid);
     return peerUser ??
-        _fallbackPeerUser(
-          peerUid: _peerUid,
-          thread: thread,
+        AppUser(
+          uid: _peerUid,
+          displayName:
+              contact?.displayName ?? profile?.displayName ?? 'Usuário Zapi',
+          username: contact?.username ?? profile?.username ?? '',
+          about: contact?.about ?? profile?.about ?? '',
+          bannerPreset:
+              profile?.bannerPreset ?? AppConstants.defaultBannerPreset,
+          photoBase64: contact?.photoBase64 ?? profile?.photoBase64,
+          photoUrl: contact?.photoUrl ?? profile?.photoUrl,
         );
   }
 
@@ -349,6 +346,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _onTextChanged(nextText);
   }
 
+  void _insertComposerText(String text, {int? selectStart, int? selectEnd}) {
+    _textController.value = TextEditingValue(
+      text: text,
+      selection: (selectStart != null && selectEnd != null)
+          ? TextSelection(baseOffset: selectStart, extentOffset: selectEnd)
+          : TextSelection.collapsed(offset: text.length),
+    );
+    _onTextChanged(text);
+    _focusNode.requestFocus();
+  }
+
   bool _canSendWithoutSpam() {
     final now = DateTime.now();
     _recentSendTimes.removeWhere(
@@ -378,13 +386,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     final effectivePeer = _resolveEffectivePeer(peerUser, thread);
     final quote = _replyingTo;
+    final viewOnce = _isViewOnceMode;
     _draftTimer?.cancel();
     _textController.clear();
     unawaited(_prefsNotifier.setChatDraft(widget.chatId, ''));
     _stopTypingNow();
     setState(() {
       _hasTextInput = false;
+      _slashQuery = null;
       _replyingTo = null;
+      _isViewOnceMode = false;
       _isSending = true;
     });
 
@@ -397,19 +408,211 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             text: text,
             chatExists: thread != null,
             replyTo: quote,
+            isViewOnce: viewOnce,
           );
       _scrollToBottom();
     } on AppException catch (e) {
       if (!mounted) return;
       _textController.text = text;
+      _textController.selection = TextSelection.collapsed(offset: text.length);
       unawaited(_prefsNotifier.setChatDraft(widget.chatId, text));
-      setState(() => _hasTextInput = true);
+      setState(() {
+        _hasTextInput = true;
+        _isViewOnceMode = viewOnce;
+        if (quote != null) _replyingTo = quote;
+      });
       ZapiToast.showError(context, e.message, bottomOffset: 80);
+    } catch (_) {
+      if (!mounted) return;
+      _textController.text = text;
+      _textController.selection = TextSelection.collapsed(offset: text.length);
+      unawaited(_prefsNotifier.setChatDraft(widget.chatId, text));
+      setState(() {
+        _hasTextInput = true;
+        _isViewOnceMode = viewOnce;
+        if (quote != null) _replyingTo = quote;
+      });
+      ZapiToast.showError(
+        context,
+        'Não foi possível enviar a mensagem. Tente novamente.',
+        bottomOffset: 80,
+      );
     } finally {
       if (mounted) {
         setState(() => _isSending = false);
       }
     }
+  }
+
+  Future<void> _openPollComposer({
+    required AppUser? currentUser,
+    required AppUser? peerUser,
+    required ChatThread? thread,
+  }) async {
+    final effectiveSender = _resolveCurrentUser(currentUser);
+    if (effectiveSender == null) return;
+    _focusNode.unfocus();
+
+    final draft = await showChatPollSheet(context);
+    if (draft == null || !mounted) return;
+    if (!_canSendWithoutSpam()) return;
+
+    final effectivePeer = _resolveEffectivePeer(peerUser, thread);
+    final quote = _replyingTo;
+    setState(() {
+      _replyingTo = null;
+      _showStickerTray = false;
+      _isViewOnceMode = false;
+    });
+
+    try {
+      await _chatsRepository.createPollMessage(
+        chatId: widget.chatId,
+        sender: effectiveSender,
+        recipient: effectivePeer,
+        question: draft.question,
+        options: draft.options,
+        allowMultiple: draft.allowMultiple,
+        chatExists: thread != null,
+        replyTo: quote,
+      );
+      _scrollToBottom();
+    } on AppException catch (e) {
+      if (!mounted) return;
+      ZapiToast.showError(context, e.message, bottomOffset: 80);
+    }
+  }
+
+  Future<void> _openZapinhoAction({
+    required ChatZapinhoAction action,
+    required List<ChatMessage> messages,
+    required String peerName,
+    ChatMessage? focusMessage,
+  }) async {
+    _focusNode.unfocus();
+    final chosenReply = await showChatZapinhoSheet(
+      context: context,
+      action: action,
+      messages: messages,
+      myUid: _myUid,
+      peerName: peerName,
+      focusMessage: focusMessage,
+    );
+    if (!mounted || chosenReply == null || chosenReply.trim().isEmpty) return;
+    _insertComposerText(chosenReply.trim());
+  }
+
+  void _handleSlashCommand(
+    ChatSlashCommand command, {
+    required AppUser? currentUser,
+    required AppUser? peerUser,
+    required ChatThread? thread,
+    required List<ChatMessage> messages,
+    required String peerName,
+  }) {
+    _textController.clear();
+    setState(() {
+      _hasTextInput = false;
+      _slashQuery = null;
+    });
+
+    switch (command) {
+      case ChatSlashCommand.poll:
+        unawaited(
+          _openPollComposer(
+            currentUser: currentUser,
+            peerUser: peerUser,
+            thread: thread,
+          ),
+        );
+      case ChatSlashCommand.viewOnce:
+        setState(() => _isViewOnceMode = true);
+        _focusNode.requestFocus();
+      case ChatSlashCommand.spoiler:
+        _insertComposerText('||spoiler||', selectStart: 2, selectEnd: 9);
+      case ChatSlashCommand.zapinhoSuggest:
+        unawaited(
+          _openZapinhoAction(
+            action: ChatZapinhoAction.suggest,
+            messages: messages,
+            peerName: peerName,
+          ),
+        );
+    }
+  }
+
+  void _openAttachMenu({
+    required AppUser? currentUser,
+    required AppUser? peerUser,
+    required ChatThread? thread,
+  }) {
+    _focusNode.unfocus();
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(
+                Icons.attach_file_rounded,
+                color: AppColors.emerald,
+              ),
+              title: const Text('Enviar arquivo (até 4 MB)'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                unawaited(
+                  _pickAndSendFile(
+                    currentUser: currentUser,
+                    peerUser: peerUser,
+                    thread: thread,
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(
+                Icons.poll_rounded,
+                color: AppColors.emerald,
+              ),
+              title: const Text('Criar enquete'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                unawaited(
+                  _openPollComposer(
+                    currentUser: currentUser,
+                    peerUser: peerUser,
+                    thread: thread,
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                _isViewOnceMode
+                    ? Icons.visibility_rounded
+                    : Icons.looks_one_rounded,
+                color: AppColors.emerald,
+              ),
+              title: Text(
+                _isViewOnceMode
+                    ? 'Desativar mensagem secreta (1x)'
+                    : 'Ativar mensagem secreta (1x)',
+              ),
+              subtitle: const Text(
+                'Texto, foto, vídeo ou áudio que abre só uma vez',
+              ),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                setState(() => _isViewOnceMode = !_isViewOnceMode);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _openCameraAndMedia({
@@ -435,8 +638,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final effectivePeer = _resolveEffectivePeer(peerUser, thread);
 
     if (captured.kind == ZapiCapturedMediaKind.photos) {
-      final edited = await Navigator.push<
-          List<({String sourcePath, String caption})>>(
+      final edited =
+          await Navigator.push<List<({String sourcePath, String caption})>>(
         context,
         MaterialPageRoute(
           builder: (_) => ZapiPhotoEditorScreen(
@@ -449,9 +652,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (!_canSendWithoutSpam()) return;
 
       final quote = _replyingTo;
+      final viewOnce = _isViewOnceMode;
       setState(() {
         _replyingTo = null;
         _showStickerTray = false;
+        _isViewOnceMode = false;
       });
 
       await ref.read(mediaUploadManagerProvider.notifier).enqueuePhotos(
@@ -460,6 +665,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             recipient: effectivePeer,
             photos: edited,
             replyTo: quote,
+            isViewOnce: viewOnce,
             chatExists: thread != null,
           );
       _scrollToBottom();
@@ -482,9 +688,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (!_canSendWithoutSpam()) return;
 
       final quote = _replyingTo;
+      final viewOnce = _isViewOnceMode;
       setState(() {
         _replyingTo = null;
         _showStickerTray = false;
+        _isViewOnceMode = false;
       });
 
       try {
@@ -497,6 +705,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               sizeBytes: trimmed.sizeBytes,
               caption: trimmed.caption,
               replyTo: quote,
+              isViewOnce: viewOnce,
               chatExists: thread != null,
             );
         _scrollToBottom();
@@ -525,9 +734,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
       final effectivePeer = _resolveEffectivePeer(peerUser, thread);
       final quote = _replyingTo;
+      final viewOnce = _isViewOnceMode;
       setState(() {
         _replyingTo = null;
         _showStickerTray = false;
+        _isViewOnceMode = false;
       });
 
       await ref.read(mediaUploadManagerProvider.notifier).enqueueFile(
@@ -539,6 +750,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             mimeType: picked.mimeType,
             sizeBytes: picked.sizeBytes,
             replyTo: quote,
+            isViewOnce: viewOnce,
             chatExists: thread != null,
           );
       _scrollToBottom();
@@ -564,9 +776,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final peerUser = ref.read(peerUserProfileProvider(_peerUid)).value;
     final effectivePeer = _resolveEffectivePeer(peerUser, thread);
     final quote = _replyingTo;
+    final viewOnce = _isViewOnceMode;
 
-    if (mounted && _replyingTo != null) {
-      setState(() => _replyingTo = null);
+    if (mounted) {
+      setState(() {
+        _replyingTo = null;
+        _isViewOnceMode = false;
+      });
     }
 
     try {
@@ -577,6 +793,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             filePath: filePath,
             durationMs: durationMs,
             replyTo: quote,
+            isViewOnce: viewOnce,
             chatExists: thread != null,
           );
       _scrollToBottom();
@@ -584,23 +801,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (!mounted) return;
       ZapiToast.showError(context, e.message, bottomOffset: 80);
     }
-  }
-
-  AppUser _fallbackPeerUser({
-    required String peerUid,
-    required ChatThread? thread,
-  }) {
-    final contact = ref.read(contactsByUidProvider)[peerUid];
-    final profile = thread?.profileFor(peerUid);
-    return AppUser(
-      uid: peerUid,
-      displayName: contact?.displayName ?? profile?.displayName ?? 'Usuário Zapi',
-      username: contact?.username ?? profile?.username ?? '',
-      about: contact?.about ?? profile?.about ?? '',
-      bannerPreset: profile?.bannerPreset ?? AppConstants.defaultBannerPreset,
-      photoBase64: contact?.photoBase64 ?? profile?.photoBase64,
-      photoUrl: contact?.photoUrl ?? profile?.photoUrl,
-    );
   }
 
   void _openImageViewer(ChatMessage message, String senderLabel) {
@@ -643,7 +843,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Future<File?> _resolveMessageFile(ChatMessage message) async {
     if (message.localMediaPath != null &&
-        File(message.localMediaPath!).existsSync()) {
+        await File(message.localMediaPath!).exists()) {
       return File(message.localMediaPath!);
     }
     if (message.chatId.isEmpty ||
@@ -657,6 +857,183 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           mimeType: message.mimeType,
           fileName: message.fileName,
         );
+  }
+
+  Future<void> _openViewOnceMessage(
+    ChatMessage message,
+    String senderLabel,
+  ) async {
+    if (_myUid.isEmpty || message.senderId == _myUid) return;
+    if (message.wasOpenedBy(_myUid)) return;
+
+    Future<void> markOpened() => _chatsRepository.markViewOnceOpened(
+          chatId: widget.chatId,
+          messageId: message.id,
+          uid: _myUid,
+        );
+
+    final timeLabel =
+        '${DateFormatter.formatDaySeparator(message.effectiveTime)} às ${DateFormatter.formatTime(message.effectiveTime)}';
+
+    if (message.isText) {
+      try {
+        await markOpened();
+      } on AppException catch (e) {
+        if (!mounted) return;
+        ZapiToast.showError(context, e.message, bottomOffset: 80);
+        return;
+      }
+      if (!mounted) return;
+      await showSecretTextViewerDialog(
+        context: context,
+        senderLabel: senderLabel,
+        text: message.text,
+      );
+    } else if (message.isImage) {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => FullscreenImageViewer(
+            senderName: senderLabel,
+            timeLabel: timeLabel,
+            chatId: message.chatId,
+            mediaId: message.mediaId,
+            mimeType: message.mimeType,
+            caption: message.text,
+            isViewOnce: true,
+            onViewOnceLoaded: markOpened,
+          ),
+        ),
+      );
+    } else if (message.isVideo) {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => FullscreenVideoViewer(
+            senderName: senderLabel,
+            timeLabel: timeLabel,
+            chatId: message.chatId,
+            mediaId: message.mediaId,
+            mimeType: message.mimeType,
+            caption: message.text,
+            isViewOnce: true,
+            onViewOnceLoaded: markOpened,
+          ),
+        ),
+      );
+    } else if (message.isFile) {
+      if (message.chatId.isEmpty ||
+          message.mediaId == null ||
+          message.mediaId!.isEmpty) {
+        ZapiToast.showError(
+          context,
+          'Arquivo secreto indisponível.',
+          bottomOffset: 80,
+        );
+        return;
+      }
+      try {
+        final cache = ref.read(mediaCacheServiceProvider);
+        final payload = await cache.fetchChatMediaBytesNoCache(
+          chatId: message.chatId,
+          mediaId: message.mediaId!,
+          mimeType: message.mimeType,
+          fileName: message.fileName,
+        );
+        if (!mounted) return;
+        if (payload == null || payload.bytes.isEmpty) {
+          ZapiToast.showError(
+            context,
+            'Arquivo secreto indisponível.',
+            bottomOffset: 80,
+          );
+          return;
+        }
+        final ephemeral = await cache.createEphemeralTempFile(
+          bytes: payload.bytes,
+          mimeType: payload.mimeType ?? message.mimeType,
+          fileName: payload.fileName ?? message.fileName,
+        );
+        await markOpened();
+        if (!mounted) return;
+        final result = await OpenFilex.open(
+          ephemeral.path,
+          type: payload.mimeType ?? message.mimeType,
+        );
+        if (mounted && result.type != ResultType.done) {
+          ZapiToast.showError(
+            context,
+            'Nenhum aplicativo encontrado para abrir este arquivo.',
+            bottomOffset: 80,
+          );
+        }
+      } on AppException catch (e) {
+        if (!mounted) return;
+        ZapiToast.showError(context, e.message, bottomOffset: 80);
+      } catch (_) {
+        if (!mounted) return;
+        ZapiToast.showError(
+          context,
+          'Não foi possível abrir este arquivo secreto.',
+          bottomOffset: 80,
+        );
+      }
+    } else if (message.isAudio) {
+      if (message.chatId.isEmpty ||
+          message.mediaId == null ||
+          message.mediaId!.isEmpty) {
+        ZapiToast.showError(
+          context,
+          'Áudio secreto indisponível.',
+          bottomOffset: 80,
+        );
+        return;
+      }
+      try {
+        final cache = ref.read(mediaCacheServiceProvider);
+        final payload = await cache.fetchChatMediaBytesNoCache(
+          chatId: message.chatId,
+          mediaId: message.mediaId!,
+          mimeType: message.mimeType ?? 'audio/mp4',
+        );
+        if (!mounted) return;
+        if (payload == null || payload.bytes.isEmpty) {
+          ZapiToast.showError(
+            context,
+            'Áudio secreto indisponível.',
+            bottomOffset: 80,
+          );
+          return;
+        }
+        final ephemeral = await cache.createEphemeralTempFile(
+          bytes: payload.bytes,
+          mimeType: payload.mimeType ?? message.mimeType ?? 'audio/mp4',
+          fileName: payload.fileName,
+        );
+        await markOpened();
+        if (!mounted) return;
+        await _audioController.togglePlay(
+          messageId: message.id,
+          urlOrPath: ephemeral.path,
+          isLocalFile: true,
+          chatId: widget.chatId,
+          senderName: senderLabel,
+          fallbackDuration: message.durationMs != null
+              ? Duration(milliseconds: message.durationMs!)
+              : null,
+        );
+      } on AppException catch (e) {
+        if (!mounted) return;
+        ZapiToast.showError(context, e.message, bottomOffset: 80);
+      } catch (_) {
+        if (!mounted) return;
+        ZapiToast.showError(
+          context,
+          'Não foi possível reproduzir este áudio secreto.',
+          bottomOffset: 80,
+        );
+      }
+    }
   }
 
   Future<void> _toggleReaction(ChatMessage message, String emoji) async {
@@ -681,16 +1058,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
+  Future<void> _openFileMessage(ChatMessage message) async {
+    final file = await _resolveMessageFile(message);
+    if (!mounted) return;
+    if (file == null || !await file.exists()) {
+      ZapiToast.showError(context, 'Arquivo indisponível.', bottomOffset: 80);
+      return;
+    }
+    final res = await OpenFilex.open(file.path, type: message.mimeType);
+    if (!mounted) return;
+    if (res.type != ResultType.done) {
+      ZapiToast.showError(
+        context,
+        'Nenhum aplicativo encontrado para abrir este arquivo.',
+        bottomOffset: 80,
+      );
+    }
+  }
+
+  Future<void> _shareFileMessage(ChatMessage message) async {
+    final file = await _resolveMessageFile(message);
+    if (!mounted) return;
+    if (file == null || !await file.exists()) {
+      ZapiToast.showError(context, 'Arquivo indisponível.', bottomOffset: 80);
+      return;
+    }
+    await Share.shareXFiles([XFile(file.path)], text: message.fileName ?? 'Arquivo');
+  }
+
   Future<void> _openForwardSheet(ChatMessage sourceMessage) async {
     final sender =
         _resolveCurrentUser(ref.read(currentUserProfileProvider).value);
-    if (sender == null || _myUid.isEmpty) return;
+    if (sender == null || _myUid.isEmpty || sourceMessage.isViewOnce) return;
 
-    final target = await showChatForwardSheet(
-      context: context,
-      myUid: _myUid,
-    );
-
+    final target = await showChatForwardSheet(context: context, myUid: _myUid);
     if (target == null || !mounted) return;
 
     final targetChatId = ChatIdHelper.buildDirectChatId(_myUid, target.uid);
@@ -704,7 +1105,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
 
     try {
-      if (sourceMessage.isText) {
+      if (sourceMessage.isPoll) {
+        await _chatsRepository.createPollMessage(
+          chatId: targetChatId,
+          sender: sender,
+          recipient: recipient,
+          question: sourceMessage.text,
+          options: sourceMessage.pollOptions,
+          allowMultiple: sourceMessage.pollAllowMultiple,
+          chatExists: target.chatExists,
+        );
+      } else if (sourceMessage.isText) {
         await _chatsRepository.sendTextMessage(
           chatId: targetChatId,
           sender: sender,
@@ -809,17 +1220,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     });
   }
 
-  void _jumpToMatch({
-    required List<ChatMessage> matches,
+  void _jumpToMessageId({
+    required String messageId,
     required List<ChatMessage> allMessages,
-    required int nextMatchIndex,
   }) {
-    if (matches.isEmpty) return;
-    final clamped = nextMatchIndex.clamp(0, matches.length - 1);
-    setState(() => _searchMatchIndex = clamped);
-
-    final targetMsg = matches[clamped];
-    final key = _messageKeys[targetMsg.id];
+    final key = _messageKeys[messageId];
     if (key?.currentContext != null) {
       Scrollable.ensureVisible(
         key!.currentContext!,
@@ -830,13 +1235,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       return;
     }
 
-    final idx = allMessages.indexWhere((m) => m.id == targetMsg.id);
+    final idx = allMessages.indexWhere((m) => m.id == messageId);
     if (idx >= 0 && _scrollController.hasClients) {
       final maxExtent = _scrollController.position.maxScrollExtent;
       final estimatedOffset = (idx * 78.0).clamp(0.0, maxExtent);
       _scrollController.jumpTo(estimatedOffset);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final ctx = _messageKeys[targetMsg.id]?.currentContext;
+        final ctx = _messageKeys[messageId]?.currentContext;
         if (mounted && ctx != null) {
           Scrollable.ensureVisible(
             ctx,
@@ -845,48 +1250,46 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           );
         }
       });
-    }
-  }
-
-  Future<void> _openFileMessage(ChatMessage message) async {
-    final file = await _resolveMessageFile(message);
-    if (!mounted) return;
-    if (file == null || !await file.exists()) {
-      ZapiToast.showError(
+    } else {
+      ZapiToast.showInfo(
         context,
-        'Arquivo indisponível.',
-        bottomOffset: 80,
-      );
-      return;
-    }
-    final res = await OpenFilex.open(
-      file.path,
-      type: message.mimeType,
-    );
-    if (!mounted) return;
-    if (res.type != ResultType.done) {
-      ZapiToast.showError(
-        context,
-        'Nenhum aplicativo encontrado para abrir este arquivo.',
+        'Role mais para cima para carregar esta mensagem.',
         bottomOffset: 80,
       );
     }
   }
 
-  Future<void> _shareFileMessage(ChatMessage message) async {
-    final file = await _resolveMessageFile(message);
-    if (!mounted) return;
-    if (file == null || !await file.exists()) {
-      ZapiToast.showError(
-        context,
-        'Arquivo indisponível.',
-        bottomOffset: 80,
-      );
-      return;
-    }
-    await Share.shareXFiles(
-      [XFile(file.path)],
-      text: message.fileName ?? 'Arquivo',
+  void _hideMessageOptimistically(String messageId) {
+    if (_myUid.isEmpty) return;
+    _pendingHideTimers[messageId]?.cancel();
+    setState(() => _pendingHideMessageIds.add(messageId));
+
+    final timer = Timer(const Duration(seconds: 3), () async {
+      _pendingHideTimers.remove(messageId);
+      try {
+        await _chatsRepository.deleteMessageForMe(
+          chatId: widget.chatId,
+          messageId: messageId,
+          uid: _myUid,
+        );
+      } on AppException catch (e) {
+        if (!mounted) return;
+        setState(() => _pendingHideMessageIds.remove(messageId));
+        ZapiToast.showError(context, e.message, bottomOffset: 80);
+      }
+    });
+    _pendingHideTimers[messageId] = timer;
+
+    ZapiToast.showUndo(
+      context,
+      message: 'Mensagem apagada para você',
+      bottomOffset: 80,
+      onUndo: () {
+        _pendingHideTimers.remove(messageId)?.cancel();
+        if (mounted) {
+          setState(() => _pendingHideMessageIds.remove(messageId));
+        }
+      },
     );
   }
 
@@ -894,6 +1297,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     required ChatMessage message,
     required String senderLabel,
     required bool isLastMessage,
+    required bool isPinned,
+    required List<ChatMessage> allMessages,
   }) {
     final isMine = message.senderId == _myUid;
     showChatMessageActionsSheet(
@@ -902,6 +1307,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       myUid: _myUid,
       senderLabel: senderLabel,
       isLastMessage: isLastMessage,
+      isPinned: isPinned,
       onRetryUpload: () => ref
           .read(mediaUploadManagerProvider.notifier)
           .retryUpload(widget.chatId, message.id),
@@ -921,6 +1327,39 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         _focusNode.requestFocus();
       },
       onForward: () => unawaited(_openForwardSheet(message)),
+      onTogglePin: () async {
+        try {
+          if (isPinned) {
+            await _chatsRepository.unpinMessage(chatId: widget.chatId);
+          } else {
+            await _chatsRepository.pinMessage(
+              chatId: widget.chatId,
+              message: message,
+              senderLabel: isMine ? 'Você' : senderLabel,
+              pinnedByUid: _myUid,
+            );
+          }
+        } on AppException catch (e) {
+          if (!mounted) return;
+          ZapiToast.showError(context, e.message, bottomOffset: 80);
+        }
+      },
+      onTranslateWithZapinho: () => unawaited(
+        _openZapinhoAction(
+          action: ChatZapinhoAction.translate,
+          messages: allMessages,
+          peerName: senderLabel,
+          focusMessage: message,
+        ),
+      ),
+      onExplainWithZapinho: () => unawaited(
+        _openZapinhoAction(
+          action: ChatZapinhoAction.explain,
+          messages: allMessages,
+          peerName: senderLabel,
+          focusMessage: message,
+        ),
+      ),
       onSaveSticker: () async {
         try {
           await ref.read(stickersRepositoryProvider).saveReceivedSticker(
@@ -945,6 +1384,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 isLastMessage: isLastMessage,
                 mediaId: message.mediaId,
               );
+          if (isPinned) {
+            unawaited(_chatsRepository.unpinMessage(chatId: widget.chatId));
+          }
         } on AppException catch (e) {
           if (!mounted) return;
           ZapiToast.showError(context, e.message, bottomOffset: 80);
@@ -1033,7 +1475,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     ref.listen<ChatPreferencesState>(
       chatPreferencesProvider,
-      (_, next) => _applyInitialDraft(next),
+      (_, next) => _applyInitialDraft(next, notify: true),
     );
 
     ref.listen<AsyncValue<List<ChatMessage>>>(
@@ -1104,6 +1546,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             .where(
               (m) =>
                   !m.deletedForEveryone &&
+                  !m.isViewOnce &&
                   m.text.toLowerCase().contains(trimmedSearch),
             )
             .toList()
@@ -1111,6 +1554,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final safeMatchIdx = searchMatches.isEmpty
         ? 0
         : _searchMatchIndex.clamp(0, searchMatches.length - 1);
+
+    final pinnedMessage = thread?.pinnedMessage;
 
     return PopScope(
       canPop: !_showStickerTray && !_isSearching,
@@ -1123,108 +1568,60 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         }
       },
       child: Scaffold(
-        appBar: AppBar(
-          titleSpacing: _isSearching ? null : 0,
-          leading: _isSearching
-              ? IconButton(
-                  icon: const Icon(Icons.arrow_back_rounded),
-                  onPressed: _toggleSearch,
-                )
-              : null,
-          title: _isSearching
-              ? TextField(
-                  controller: _searchController,
-                  autofocus: true,
-                  textInputAction: TextInputAction.search,
-                  onChanged: (value) {
-                    setState(() {
-                      _searchQuery = value;
-                      _searchMatchIndex = 0;
-                    });
-                  },
-                  decoration: InputDecoration(
-                    hintText: 'Buscar nesta conversa...',
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    filled: false,
-                    contentPadding: EdgeInsets.zero,
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 20),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() {
-                                _searchQuery = '';
-                                _searchMatchIndex = 0;
-                              });
-                            },
-                          )
-                        : null,
+        appBar: ChatAppBar(
+          isSearching: _isSearching,
+          searchController: _searchController,
+          searchQuery: _searchQuery,
+          onToggleSearch: _toggleSearch,
+          onSearchChanged: (value) => setState(() {
+            _searchQuery = value;
+            _searchMatchIndex = 0;
+          }),
+          onClearSearch: () {
+            _searchController.clear();
+            setState(() {
+              _searchQuery = '';
+              _searchMatchIndex = 0;
+            });
+          },
+          onOpenProfile: () =>
+              context.push('/chats/${widget.chatId}/profile'),
+          peerName: peerName,
+          peerPhotoBase64: peerPhotoBase64,
+          peerPhoto: peerPhoto,
+          statusLabel: statusLabel,
+          highlightStatus: isPeerTyping || presence.online,
+          isViewOnceActive: _isViewOnceMode,
+          onHeaderAction: (action) {
+            switch (action) {
+              case ChatHeaderAction.summarize:
+                unawaited(
+                  _openZapinhoAction(
+                    action: ChatZapinhoAction.summarize,
+                    messages: mergedMessages,
+                    peerName: peerName,
                   ),
-                )
-              : InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () =>
-                      context.push('/chats/${widget.chatId}/profile'),
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-                    child: Row(
-                      children: [
-                        ZapiAvatar(
-                          displayName: peerName,
-                          photoBase64: peerPhotoBase64,
-                          photoUrl: peerPhoto,
-                          radius: 20,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                peerName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 16.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              if (statusLabel != null)
-                                Text(
-                                  statusLabel,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: isPeerTyping || presence.online
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                    color: isPeerTyping || presence.online
-                                        ? (isDark
-                                            ? AppColors.emeraldBright
-                                            : AppColors.emeraldDark)
-                                        : secondaryText,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+                );
+              case ChatHeaderAction.suggestReply:
+                unawaited(
+                  _openZapinhoAction(
+                    action: ChatZapinhoAction.suggest,
+                    messages: mergedMessages,
+                    peerName: peerName,
                   ),
-                ),
-          actions: [
-            if (!_isSearching)
-              IconButton(
-                tooltip: 'Buscar na conversa',
-                icon: const Icon(Icons.search_rounded),
-                onPressed: _toggleSearch,
-              ),
-          ],
+                );
+              case ChatHeaderAction.createPoll:
+                unawaited(
+                  _openPollComposer(
+                    currentUser: currentUser,
+                    peerUser: peerUser,
+                    thread: thread,
+                  ),
+                );
+              case ChatHeaderAction.toggleViewOnce:
+                setState(() => _isViewOnceMode = !_isViewOnceMode);
+            }
+          },
         ),
         body: Column(
           children: [
@@ -1251,11 +1648,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       visualDensity: VisualDensity.compact,
                       onPressed: searchMatches.isNotEmpty &&
                               safeMatchIdx + 1 < searchMatches.length
-                          ? () => _jumpToMatch(
-                                matches: searchMatches,
+                          ? () {
+                              final nextIdx = safeMatchIdx + 1;
+                              setState(() => _searchMatchIndex = nextIdx);
+                              _jumpToMessageId(
+                                messageId: searchMatches[nextIdx].id,
                                 allMessages: mergedMessages,
-                                nextMatchIndex: safeMatchIdx + 1,
-                              )
+                              );
+                            }
                           : null,
                       icon: const Icon(Icons.keyboard_arrow_up_rounded),
                     ),
@@ -1263,16 +1663,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       tooltip: 'Próxima ocorrência',
                       visualDensity: VisualDensity.compact,
                       onPressed: searchMatches.isNotEmpty && safeMatchIdx > 0
-                          ? () => _jumpToMatch(
-                                matches: searchMatches,
+                          ? () {
+                              final nextIdx = safeMatchIdx - 1;
+                              setState(() => _searchMatchIndex = nextIdx);
+                              _jumpToMessageId(
+                                messageId: searchMatches[nextIdx].id,
                                 allMessages: mergedMessages,
-                                nextMatchIndex: safeMatchIdx - 1,
-                              )
+                              );
+                            }
                           : null,
                       icon: const Icon(Icons.keyboard_arrow_down_rounded),
                     ),
                   ],
                 ),
+              ),
+            if (pinnedMessage != null && !_isSearching)
+              ChatPinnedBanner(
+                pinned: pinnedMessage,
+                onTap: () => _jumpToMessageId(
+                  messageId: pinnedMessage.messageId,
+                  allMessages: mergedMessages,
+                ),
+                onUnpin: () async {
+                  try {
+                    await _chatsRepository.unpinMessage(chatId: widget.chatId);
+                  } on AppException catch (e) {
+                    if (!context.mounted) return;
+                    ZapiToast.showError(context, e.message, bottomOffset: 80);
+                  }
+                },
               ),
             ChatAudioMiniBar(chatId: widget.chatId),
             AnimatedSize(
@@ -1322,69 +1741,63 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 preset: ref.watch(chatWallpaperProvider),
                 child: Stack(
                   children: [
-                  if (cachedMessages == null && messagesAsync.isLoading)
-                    const Center(child: CircularProgressIndicator())
-                  else if (cachedMessages == null && messagesAsync.hasError)
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: ZapiMascotWithBubble(
-                          mood: ZapiMascotMood.waiting,
-                          mascotSize: 92,
-                          message:
-                              'Ops! Não consegui carregar as mensagens agora. Verifique sua conexão.',
-                        ),
-                      ),
-                    )
-                  else
-                    Builder(
-                      builder: (context) {
-                        final messages = _mergeMessages(
-                          cachedMessages ?? const [],
-                          pendingUploads,
-                        );
-
-                      if (messages.isEmpty) {
-                        return Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(32),
-                            child: ZapiMascotWithBubble(
-                              mood: ZapiMascotMood.happy,
-                              mascotSize: 96,
-                              message:
-                                  'Oi! Mande um olá, áudio, foto ou figurinha para $peerName.',
-                            ),
+                    if (cachedMessages == null && messagesAsync.isLoading)
+                      const Center(child: CircularProgressIndicator())
+                    else if (cachedMessages == null && messagesAsync.hasError)
+                      Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: ZapiMascotWithBubble(
+                            mood: ZapiMascotMood.waiting,
+                            mascotSize: 92,
+                            message:
+                                'Ops! Não consegui carregar as mensagens agora. Verifique sua conexão.',
                           ),
-                        );
-                      }
-
-                      return ListView.builder(
+                        ),
+                      )
+                    else if (mergedMessages.isEmpty)
+                      Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(32),
+                          child: ZapiMascotWithBubble(
+                            mood: ZapiMascotMood.happy,
+                            mascotSize: 96,
+                            message:
+                                'Oi! Mande um olá, áudio, foto, enquete ou figurinha para $peerName.',
+                          ),
+                        ),
+                      )
+                    else
+                      ListView.builder(
                         controller: _scrollController,
                         reverse: true,
                         padding: const EdgeInsets.symmetric(vertical: 12),
-                        itemCount: messages.length + (_isLoadingMore ? 1 : 0),
+                        itemCount:
+                            mergedMessages.length + (_isLoadingMore ? 1 : 0),
                         itemBuilder: (context, index) {
-                          if (_isLoadingMore && index == messages.length) {
+                          if (_isLoadingMore &&
+                              index == mergedMessages.length) {
                             return const Padding(
                               padding: EdgeInsets.symmetric(vertical: 12),
                               child: Center(
                                 child: SizedBox(
                                   width: 20,
                                   height: 20,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
                                 ),
                               ),
                             );
                           }
 
-                          final message = messages[index];
+                          final message = mergedMessages[index];
                           final messageKey = _messageKeys.putIfAbsent(
                             message.id,
                             () => GlobalKey(),
                           );
-                          final olderMessage = index + 1 < messages.length
-                              ? messages[index + 1]
+                          final olderMessage = index + 1 < mergedMessages.length
+                              ? mergedMessages[index + 1]
                               : null;
                           final showDateChip = olderMessage == null ||
                               !DateFormatter.isSameDay(
@@ -1394,6 +1807,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
                           final isLastMessage =
                               thread?.lastMessageId == message.id;
+                          final isPinned =
+                              pinnedMessage?.messageId == message.id;
 
                           return Column(
                             key: messageKey,
@@ -1433,14 +1848,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 currentUid: _myUid,
                                 peerUid: peerUid,
                                 senderLabel: peerName,
-                                highlightQuery: _isSearching ? _searchQuery : '',
+                                highlightQuery:
+                                    _isSearching ? _searchQuery : '',
                                 hideReadReceipts: hideReadReceipts,
                                 onReactionTap: (emoji) =>
                                     _toggleReaction(message, emoji),
+                                onPollVote: (optIndex) async {
+                                  unawaited(HapticFeedback.selectionClick());
+                                  try {
+                                    await _chatsRepository.votePoll(
+                                      chatId: widget.chatId,
+                                      messageId: message.id,
+                                      uid: _myUid,
+                                      optionIndex: optIndex,
+                                      currentUserPicks:
+                                          message.pollVotes[_myUid] ?? const [],
+                                      allowMultiple: message.pollAllowMultiple,
+                                    );
+                                  } on AppException catch (e) {
+                                    if (!context.mounted) return;
+                                    ZapiToast.showError(
+                                      context,
+                                      e.message,
+                                      bottomOffset: 80,
+                                    );
+                                  }
+                                },
+                                onViewOnceTap: () => unawaited(
+                                  _openViewOnceMessage(message, peerName),
+                                ),
                                 onLongPress: () => _showMessageActions(
                                   message: message,
                                   senderLabel: peerName,
                                   isLastMessage: isLastMessage,
+                                  isPinned: isPinned,
+                                  allMessages: mergedMessages,
                                 ),
                                 onImageTap: () =>
                                     _openImageViewer(message, peerName),
@@ -1449,14 +1891,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 onCancelUpload: message.isUploading ||
                                         message.uploadFailed
                                     ? () => ref
-                                        .read(mediaUploadManagerProvider
-                                            .notifier)
+                                        .read(
+                                          mediaUploadManagerProvider.notifier,
+                                        )
                                         .cancelUpload(widget.chatId, message.id)
                                     : null,
                                 onRetryUpload: message.uploadFailed
                                     ? () => ref
-                                        .read(mediaUploadManagerProvider
-                                            .notifier)
+                                        .read(
+                                          mediaUploadManagerProvider.notifier,
+                                        )
                                         .retryUpload(widget.chatId, message.id)
                                     : null,
                                 onAudioStarted: () {
@@ -1475,42 +1919,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             ],
                           );
                         },
-                        );
-                      },
-                    ),
-                  if (!_isAtBottom || _hasNewBelow)
-                    Positioned(
-                      right: 16,
-                      bottom: 12,
-                      child: FloatingActionButton.small(
-                        tooltip: 'Ir para a última mensagem',
-                        onPressed: _scrollToBottom,
-                        backgroundColor: isDark
-                            ? AppColors.darkSurfaceAlt
-                            : AppColors.lightSurface,
-                        foregroundColor: AppColors.emerald,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          alignment: Alignment.center,
-                          children: [
-                            const Icon(Icons.keyboard_arrow_down_rounded),
-                            if (_hasNewBelow)
-                              Positioned(
-                                right: -4,
-                                top: -4,
-                                child: Container(
-                                  width: 10,
-                                  height: 10,
-                                  decoration: const BoxDecoration(
-                                    color: AppColors.emerald,
-                                    shape: BoxShape.circle,
+                      ),
+                    if (!_isAtBottom || _hasNewBelow)
+                      Positioned(
+                        right: 16,
+                        bottom: 12,
+                        child: FloatingActionButton.small(
+                          tooltip: 'Ir para a última mensagem',
+                          onPressed: _scrollToBottom,
+                          backgroundColor: isDark
+                              ? AppColors.darkSurfaceAlt
+                              : AppColors.lightSurface,
+                          foregroundColor: AppColors.emerald,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            alignment: Alignment.center,
+                            children: [
+                              const Icon(Icons.keyboard_arrow_down_rounded),
+                              if (_hasNewBelow)
+                                Positioned(
+                                  right: -4,
+                                  top: -4,
+                                  child: Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: const BoxDecoration(
+                                      color: AppColors.emerald,
+                                      shape: BoxShape.circle,
+                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -1550,275 +1992,88 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 ),
               )
             else
-              SafeArea(
-                top: false,
-                child: Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerMove: (e) {
-                    if (_voiceController.isRecording &&
-                        !_voiceController.isLocked) {
-                      _voiceController.handlePointerMove(e);
-                    }
-                  },
-                  onPointerUp: (_) =>
-                      _voiceController.handlePointerUpOrCancel(),
-                  onPointerCancel: (_) =>
-                      _voiceController.handlePointerUpOrCancel(),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_replyingTo != null)
-                        ReplyPreviewBar(
-                          quote: _replyingTo!,
-                          onCancel: () => setState(() => _replyingTo = null),
-                        ),
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 190),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
-                        layoutBuilder: (currentChild, previousChildren) => Stack(
-                          clipBehavior: Clip.none,
-                          alignment: Alignment.bottomCenter,
-                          children: [
-                            ...previousChildren,
-                            if (currentChild != null) currentChild,
-                          ],
-                        ),
-                        transitionBuilder: (child, anim) => FadeTransition(
-                          opacity: anim,
-                          child: child,
-                        ),
-                        child: _voiceController.isActive
-                            ? VoiceRecordingBar(
-                                key: ValueKey(
-                                  _voiceController.isPreviewing
-                                      ? 'preview'
-                                      : (_voiceController.isLocked
-                                          ? 'locked'
-                                          : 'recording'),
-                                ),
-                                controller: _voiceController,
-                              )
-                            : Padding(
-                                key: const ValueKey('composer'),
-                                padding: const EdgeInsets.fromLTRB(8, 8, 10, 10),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Expanded(
-                                      child: TextField(
-                                        controller: _textController,
-                                        focusNode: _focusNode,
-                                        minLines: 1,
-                                        maxLines: 5,
-                                        textCapitalization:
-                                            TextCapitalization.sentences,
-                                        textInputAction: enterToSend
-                                            ? TextInputAction.send
-                                            : TextInputAction.newline,
-                                        onSubmitted: enterToSend
-                                            ? (_) => _sendMessage(
-                                                  currentUser: currentUser,
-                                                  peerUser: peerUser,
-                                                  thread: thread,
-                                                )
-                                            : null,
-                                        onTap: () {
-                                          if (_showStickerTray) {
-                                            setState(
-                                              () => _showStickerTray = false,
-                                            );
-                                          }
-                                        },
-                                        onChanged: _onTextChanged,
-                                        decoration: InputDecoration(
-                                          hintText: 'Mensagem',
-                                          contentPadding:
-                                              const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 12,
-                                          ),
-                                          prefixIcon: IconButton(
-                                            tooltip: _showStickerTray
-                                                ? 'Teclado'
-                                                : 'Emojis e figurinhas',
-                                            onPressed: () {
-                                              if (_showStickerTray) {
-                                                setState(
-                                                  () =>
-                                                      _showStickerTray = false,
-                                                );
-                                                _focusNode.requestFocus();
-                                              } else {
-                                                _focusNode.unfocus();
-                                                setState(
-                                                  () => _showStickerTray = true,
-                                                );
-                                              }
-                                            },
-                                            icon: Icon(
-                                              _showStickerTray
-                                                  ? Icons.keyboard_rounded
-                                                  : Icons
-                                                      .sentiment_satisfied_alt_rounded,
-                                              color: _showStickerTray
-                                                  ? AppColors.emerald
-                                                  : secondaryText,
-                                            ),
-                                          ),
-                                          suffixIcon: IconButton(
-                                            tooltip: 'Enviar arquivo',
-                                            onPressed: () => _pickAndSendFile(
-                                              currentUser: currentUser,
-                                              peerUser: peerUser,
-                                              thread: thread,
-                                            ),
-                                            icon: Icon(
-                                              Icons.attach_file_rounded,
-                                              color: secondaryText,
-                                            ),
-                                          ),
-                                          filled: true,
-                                          fillColor: isDark
-                                              ? AppColors.darkSurfaceAlt
-                                              : AppColors.lightSurface,
-                                          border: OutlineInputBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(24),
-                                            borderSide: BorderSide.none,
-                                          ),
-                                          enabledBorder: OutlineInputBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(24),
-                                            borderSide: BorderSide.none,
-                                          ),
-                                          focusedBorder: OutlineInputBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(24),
-                                            borderSide: BorderSide.none,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    SizedBox(
-                                      width: 44,
-                                      height: 48,
-                                      child: IconButton(
-                                        tooltip: 'Câmera e mídia',
-                                        onPressed: () => _openCameraAndMedia(
-                                          currentUser: currentUser,
-                                          peerUser: peerUser,
-                                          thread: thread,
-                                        ),
-                                        style: IconButton.styleFrom(
-                                          backgroundColor: isDark
-                                              ? AppColors.darkSurfaceAlt
-                                              : AppColors.lightSurface,
-                                          shape: const CircleBorder(),
-                                        ),
-                                        icon: Icon(
-                                          Icons.camera_alt_rounded,
-                                          color: secondaryText,
-                                          size: 21,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    if (_hasTextInput)
-                                      SizedBox(
-                                        width: 48,
-                                        height: 48,
-                                        child: FilledButton(
-                                          style: FilledButton.styleFrom(
-                                            padding: EdgeInsets.zero,
-                                            shape: const CircleBorder(),
-                                            minimumSize: const Size(48, 48),
-                                          ),
-                                          onPressed: _isSending
-                                              ? null
-                                              : () => _sendMessage(
-                                                    currentUser: currentUser,
-                                                    peerUser: peerUser,
-                                                    thread: thread,
-                                                  ),
-                                          child: const Icon(
-                                            Icons.send_rounded,
-                                            size: 21,
-                                          ),
-                                        ),
-                                      )
-                                    else
-                                      Listener(
-                                        onPointerDown: (e) => _voiceController
-                                            .handlePointerDown(context, e),
-                                        child: AnimatedScale(
-                                          scale: _voiceController.isHoldingMic
-                                              ? 1.15
-                                              : 1.0,
-                                          duration:
-                                              const Duration(milliseconds: 110),
-                                          curve: Curves.easeOutCubic,
-                                          child: Container(
-                                            width: 48,
-                                            height: 48,
-                                            decoration: BoxDecoration(
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .primary,
-                                              shape: BoxShape.circle,
-                                            ),
-                                            child: const Icon(
-                                              Icons.mic_rounded,
-                                              color: Colors.white,
-                                              size: 22,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                      ),
-                    if (_showStickerTray && !_voiceController.isActive)
-                      StickerTray(
-                        onEmojiSelected: _insertEmoji,
-                        onStickerSelected: (sticker) async {
-                          if (!_canSendWithoutSpam()) return;
-                          final effectiveSender =
-                              _resolveCurrentUser(currentUser);
-                          if (effectiveSender == null) return;
-                          final effectivePeer =
-                              _resolveEffectivePeer(peerUser, thread);
-                          final quote = _replyingTo;
-                          if (_replyingTo != null) {
-                            setState(() => _replyingTo = null);
-                          }
-                          try {
-                            await ref
-                                .read(mediaUploadManagerProvider.notifier)
-                                .sendSticker(
-                                  chatId: widget.chatId,
-                                  sender: effectiveSender,
-                                  recipient: effectivePeer,
-                                  sticker: sticker,
-                                  chatExists: thread != null,
-                                  replyTo: quote,
-                                );
-                            _scrollToBottom();
-                          } on AppException catch (e) {
-                            if (!mounted) return;
-                            ZapiToast.showError(
-                              context,
-                              e.message,
-                              bottomOffset: 80,
-                            );
-                          }
-                        },
-                      ),
-                  ],
+              ChatComposerBar(
+                textController: _textController,
+                focusNode: _focusNode,
+                voiceController: _voiceController,
+                hasTextInput: _hasTextInput,
+                isSending: _isSending,
+                enterToSend: enterToSend,
+                showStickerTray: _showStickerTray,
+                isViewOnceMode: _isViewOnceMode,
+                slashQuery: _slashQuery,
+                replyingTo: _replyingTo,
+                onCancelReply: () => setState(() => _replyingTo = null),
+                onCancelViewOnce: () => setState(() => _isViewOnceMode = false),
+                onSlashCommandSelected: (cmd) => _handleSlashCommand(
+                  cmd,
+                  currentUser: currentUser,
+                  peerUser: peerUser,
+                  thread: thread,
+                  messages: mergedMessages,
+                  peerName: peerName,
                 ),
+                onTextChanged: _onTextChanged,
+                onSendText: () => unawaited(
+                  _sendMessage(
+                    currentUser: currentUser,
+                    peerUser: peerUser,
+                    thread: thread,
+                  ),
                 ),
+                onToggleStickerTray: () {
+                  if (_showStickerTray) {
+                    setState(() => _showStickerTray = false);
+                    _focusNode.requestFocus();
+                  } else {
+                    _focusNode.unfocus();
+                    setState(() => _showStickerTray = true);
+                  }
+                },
+                onFieldTap: () {
+                  if (_showStickerTray) {
+                    setState(() => _showStickerTray = false);
+                  }
+                },
+                onOpenAttachMenu: () => _openAttachMenu(
+                  currentUser: currentUser,
+                  peerUser: peerUser,
+                  thread: thread,
+                ),
+                onOpenCamera: () => unawaited(
+                  _openCameraAndMedia(
+                    currentUser: currentUser,
+                    peerUser: peerUser,
+                    thread: thread,
+                  ),
+                ),
+                onEmojiSelected: _insertEmoji,
+                onStickerSelected: (sticker) async {
+                  if (!_canSendWithoutSpam()) return;
+                  final effectiveSender = _resolveCurrentUser(currentUser);
+                  if (effectiveSender == null) return;
+                  final effectivePeer = _resolveEffectivePeer(peerUser, thread);
+                  final quote = _replyingTo;
+                  if (_replyingTo != null) {
+                    setState(() => _replyingTo = null);
+                  }
+                  try {
+                    await ref
+                        .read(mediaUploadManagerProvider.notifier)
+                        .sendSticker(
+                          chatId: widget.chatId,
+                          sender: effectiveSender,
+                          recipient: effectivePeer,
+                          sticker: sticker,
+                          chatExists: thread != null,
+                          replyTo: quote,
+                        );
+                    _scrollToBottom();
+                  } on AppException catch (e) {
+                    if (!mounted) return;
+                    ZapiToast.showError(context, e.message, bottomOffset: 80);
+                  }
+                },
               ),
           ],
         ),

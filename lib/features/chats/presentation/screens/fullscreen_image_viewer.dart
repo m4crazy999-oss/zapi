@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -6,7 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 
+import '../../../../core/services/app_lock_service.dart';
 import '../../../../core/services/media_cache_service.dart';
+import '../../../../core/utils/app_exceptions.dart';
 import '../../../../core/utils/permission_helper.dart';
 import '../../../../core/utils/zapi_toast.dart';
 
@@ -22,6 +25,8 @@ class FullscreenImageViewer extends ConsumerStatefulWidget {
     this.imageUrl,
     this.localFilePath,
     this.caption,
+    this.isViewOnce = false,
+    this.onViewOnceLoaded,
   });
 
   final String senderName;
@@ -33,6 +38,8 @@ class FullscreenImageViewer extends ConsumerStatefulWidget {
   final String? imageUrl;
   final String? localFilePath;
   final String? caption;
+  final bool isViewOnce;
+  final Future<void> Function()? onViewOnceLoaded;
 
   @override
   ConsumerState<FullscreenImageViewer> createState() =>
@@ -47,14 +54,20 @@ class _FullscreenImageViewerState
   bool _savedRecently = false;
   bool _showOverlay = true;
   File? _resolvedFile;
+  Uint8List? _memoryBytes;
   bool _loadingFull = false;
   bool _loadFailed = false;
+  String? _errorMessage;
   Uint8List? _thumbBytes;
 
   @override
   void initState() {
     super.initState();
-    _decodeThumb();
+    if (widget.isViewOnce) {
+      unawaited(AppLockBridge.setScreenSecure(true));
+    } else {
+      _decodeThumb();
+    }
     _resolveFullImage();
   }
 
@@ -67,7 +80,8 @@ class _FullscreenImageViewerState
   }
 
   Future<void> _resolveFullImage() async {
-    if (widget.localFilePath != null &&
+    if (!widget.isViewOnce &&
+        widget.localFilePath != null &&
         await File(widget.localFilePath!).exists()) {
       if (mounted) {
         setState(() => _resolvedFile = File(widget.localFilePath!));
@@ -79,33 +93,80 @@ class _FullscreenImageViewerState
         widget.chatId!.isEmpty ||
         widget.mediaId == null ||
         widget.mediaId!.isEmpty) {
+      if (widget.isViewOnce && mounted) {
+        setState(() {
+          _loadFailed = true;
+          _errorMessage = 'Foto secreta indisponível.';
+        });
+      }
       return;
     }
 
     setState(() => _loadingFull = true);
     try {
-      final file = await ref.read(mediaCacheServiceProvider).getOrFetchChatMedia(
-            chatId: widget.chatId!,
-            mediaId: widget.mediaId!,
-            mimeType: widget.mimeType ?? 'image/jpeg',
-          );
+      final cache = ref.read(mediaCacheServiceProvider);
+      if (widget.isViewOnce) {
+        final payload = await cache.fetchChatMediaBytesNoCache(
+          chatId: widget.chatId!,
+          mediaId: widget.mediaId!,
+          mimeType: widget.mimeType ?? 'image/jpeg',
+        );
+        if (!mounted) return;
+        if (payload == null || payload.bytes.isEmpty) {
+          setState(() {
+            _loadFailed = true;
+            _loadingFull = false;
+            _errorMessage = 'Foto secreta indisponível ou apagada.';
+          });
+          return;
+        }
+        await widget.onViewOnceLoaded?.call();
+        if (!mounted) return;
+        setState(() {
+          _memoryBytes = payload.bytes;
+          _loadFailed = false;
+          _loadingFull = false;
+        });
+        return;
+      }
+
+      final file = await cache.getOrFetchChatMedia(
+        chatId: widget.chatId!,
+        mediaId: widget.mediaId!,
+        mimeType: widget.mimeType ?? 'image/jpeg',
+      );
       if (!mounted) return;
       setState(() {
         _resolvedFile = file;
         _loadFailed = file == null;
         _loadingFull = false;
       });
+    } on AppException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _memoryBytes = null;
+        _loadFailed = true;
+        _loadingFull = false;
+        _errorMessage = e.message;
+      });
     } catch (_) {
       if (!mounted) return;
       setState(() {
+        _memoryBytes = null;
         _loadFailed = true;
         _loadingFull = false;
+        _errorMessage = widget.isViewOnce
+            ? 'Não foi possível carregar esta foto secreta.'
+            : null;
       });
     }
   }
 
   @override
   void dispose() {
+    if (widget.isViewOnce) {
+      unawaited(AppLockBridge.setScreenSecure(false));
+    }
     _transformationController.dispose();
     super.dispose();
   }
@@ -116,7 +177,7 @@ class _FullscreenImageViewerState
   }
 
   Future<void> _saveToGallery() async {
-    if (_isSaving) return;
+    if (_isSaving || widget.isViewOnce) return;
 
     final granted = await PermissionHelper.requestGallery(context);
     if (!granted || !mounted) return;
@@ -162,7 +223,12 @@ class _FullscreenImageViewerState
     final bgOpacity = (1.0 - (_dragOffsetY.abs() / 260)).clamp(0.25, 1.0);
 
     Widget content;
-    if (_resolvedFile != null) {
+    if (_memoryBytes != null) {
+      content = Image.memory(
+        _memoryBytes!,
+        fit: BoxFit.contain,
+      );
+    } else if (_resolvedFile != null) {
       content = Image.file(
         _resolvedFile!,
         fit: BoxFit.contain,
@@ -181,7 +247,9 @@ class _FullscreenImageViewerState
       );
     } else if (_loadingFull) {
       content = const CircularProgressIndicator(color: Colors.white);
-    } else if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty) {
+    } else if (!widget.isViewOnce &&
+        widget.imageUrl != null &&
+        widget.imageUrl!.isNotEmpty) {
       content = Image.network(
         widget.imageUrl!,
         fit: BoxFit.contain,
@@ -191,11 +259,25 @@ class _FullscreenImageViewerState
           size: 64,
         ),
       );
-    } else if (_loadFailed) {
-      content = const Icon(
-        Icons.broken_image_rounded,
-        color: Colors.white54,
-        size: 64,
+    } else if (_loadFailed && _errorMessage != null) {
+      content = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.broken_image_rounded,
+              color: Colors.white54,
+              size: 64,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _errorMessage!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70, fontSize: 14),
+            ),
+          ],
+        ),
       );
     } else {
       content = const Icon(
@@ -267,24 +349,25 @@ class _FullscreenImageViewerState
                   ],
                 ),
                 actions: [
-                  IconButton(
-                    onPressed: _isSaving ? null : _saveToGallery,
-                    tooltip: 'Salvar na galeria',
-                    icon: _isSaving
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
+                  if (!widget.isViewOnce)
+                    IconButton(
+                      onPressed: _isSaving ? null : _saveToGallery,
+                      tooltip: 'Salvar na galeria',
+                      icon: _isSaving
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Icon(
+                              _savedRecently
+                                  ? Icons.check_rounded
+                                  : Icons.download_rounded,
                             ),
-                          )
-                        : Icon(
-                            _savedRecently
-                                ? Icons.check_rounded
-                                : Icons.download_rounded,
-                          ),
-                  ),
+                    ),
                 ],
               ),
             ),

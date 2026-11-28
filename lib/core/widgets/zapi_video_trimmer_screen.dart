@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -58,6 +59,7 @@ class _ZapiVideoTrimmerScreenState extends State<ZapiVideoTrimmerScreen> {
   int _endMs = 0;
   int _originalSizeBytes = 0;
   bool _removeAudio = false;
+  bool _isLoopSeeking = false;
 
   @override
   void initState() {
@@ -122,10 +124,15 @@ class _ZapiVideoTrimmerScreenState extends State<ZapiVideoTrimmerScreen> {
 
   void _onPlayerTick() {
     final c = _controller;
-    if (c == null || !c.value.isInitialized) return;
+    if (c == null || !c.value.isInitialized || _isLoopSeeking) return;
     final posMs = c.value.position.inMilliseconds;
     if (posMs >= _endMs || posMs < _startMs) {
-      c.seekTo(Duration(milliseconds: _startMs));
+      _isLoopSeeking = true;
+      unawaited(
+        c.seekTo(Duration(milliseconds: _startMs)).whenComplete(() {
+          _isLoopSeeking = false;
+        }),
+      );
     }
   }
 

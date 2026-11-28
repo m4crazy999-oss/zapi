@@ -64,7 +64,14 @@ class PresenceService {
       final userPresenceRef =
           _database.ref('${AppConstants.rtdbPresencePath}/$uid');
       if (hidden) {
-        await userPresenceRef.set({'online': false});
+        await userPresenceRef.onDisconnect().set({
+          'online': false,
+          'lastSeen': 0,
+        });
+        await userPresenceRef.set({
+          'online': false,
+          'lastSeen': 0,
+        });
       } else if (_isResumed) {
         await userPresenceRef.onDisconnect().set({
           'online': false,
@@ -95,7 +102,14 @@ class PresenceService {
             _database.ref('${AppConstants.rtdbPresencePath}/$uid');
         try {
           if (_hideLastSeen) {
-            await userPresenceRef.set({'online': false});
+            await userPresenceRef.onDisconnect().set({
+              'online': false,
+              'lastSeen': 0,
+            });
+            await userPresenceRef.set({
+              'online': false,
+              'lastSeen': 0,
+            });
             return;
           }
           await userPresenceRef.onDisconnect().set({
@@ -126,7 +140,14 @@ class PresenceService {
       final userPresenceRef =
           _database.ref('${AppConstants.rtdbPresencePath}/$uid');
       if (_hideLastSeen) {
-        await userPresenceRef.set({'online': false});
+        await userPresenceRef.onDisconnect().set({
+          'online': false,
+          'lastSeen': 0,
+        });
+        await userPresenceRef.set({
+          'online': false,
+          'lastSeen': 0,
+        });
       } else if (isForeground) {
         await userPresenceRef.onDisconnect().set({
           'online': false,
@@ -190,6 +211,7 @@ class PresenceService {
     StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? firestoreSub;
 
     bool hasRtdbValue = false;
+    bool rtdbSuppressLastSeen = false;
     DateTime? firestoreLastSeen;
 
     void emitCombined(bool online, DateTime? rtdbLastSeen) {
@@ -197,7 +219,9 @@ class PresenceService {
       controller.add(
         UserPresence(
           online: online,
-          lastSeen: rtdbLastSeen ?? firestoreLastSeen,
+          lastSeen: rtdbSuppressLastSeen
+              ? null
+              : (rtdbLastSeen ?? firestoreLastSeen),
         ),
       );
     }
@@ -229,14 +253,19 @@ class PresenceService {
             final online = raw['online'] == true;
             final lastSeenRaw = raw['lastSeen'];
             DateTime? parsed;
-            if (lastSeenRaw is int) {
+            if (lastSeenRaw is int && lastSeenRaw > 0) {
+              rtdbSuppressLastSeen = false;
               parsed = DateTime.fromMillisecondsSinceEpoch(lastSeenRaw);
-            } else if (lastSeenRaw is double) {
+            } else if (lastSeenRaw is double && lastSeenRaw > 0) {
+              rtdbSuppressLastSeen = false;
               parsed = DateTime.fromMillisecondsSinceEpoch(lastSeenRaw.toInt());
+            } else {
+              rtdbSuppressLastSeen = !online && lastSeenRaw is num && lastSeenRaw <= 0;
             }
             emitCombined(online, parsed);
           } else {
             hasRtdbValue = false;
+            rtdbSuppressLastSeen = false;
             emitCombined(false, firestoreLastSeen);
           }
         },

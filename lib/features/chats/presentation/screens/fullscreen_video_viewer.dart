@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -5,8 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../../../core/services/app_lock_service.dart';
 import '../../../../core/services/media_cache_service.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/app_exceptions.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/utils/permission_helper.dart';
 import '../../../../core/utils/zapi_toast.dart';
@@ -21,6 +24,8 @@ class FullscreenVideoViewer extends ConsumerStatefulWidget {
     this.mimeType,
     this.localFilePath,
     this.caption,
+    this.isViewOnce = false,
+    this.onViewOnceLoaded,
   });
 
   final String senderName;
@@ -30,6 +35,8 @@ class FullscreenVideoViewer extends ConsumerStatefulWidget {
   final String? mimeType;
   final String? localFilePath;
   final String? caption;
+  final bool isViewOnce;
+  final Future<void> Function()? onViewOnceLoaded;
 
   @override
   ConsumerState<FullscreenVideoViewer> createState() =>
@@ -39,8 +46,10 @@ class FullscreenVideoViewer extends ConsumerStatefulWidget {
 class _FullscreenVideoViewerState extends ConsumerState<FullscreenVideoViewer> {
   VideoPlayerController? _controller;
   File? _resolvedFile;
+  File? _ephemeralFile;
   bool _loading = true;
   bool _failed = false;
+  String? _errorMessage;
   bool _isSaving = false;
   bool _savedRecently = false;
   bool _showOverlay = true;
@@ -48,35 +57,60 @@ class _FullscreenVideoViewerState extends ConsumerState<FullscreenVideoViewer> {
   @override
   void initState() {
     super.initState();
+    if (widget.isViewOnce) {
+      unawaited(AppLockBridge.setScreenSecure(true));
+    }
     _initVideo();
   }
 
   @override
   void dispose() {
-    _controller?.removeListener(_onPlayerUpdate);
+    if (widget.isViewOnce) {
+      unawaited(AppLockBridge.setScreenSecure(false));
+    }
     _controller?.dispose();
+    final ephemeral = _ephemeralFile;
+    if (ephemeral != null) {
+      unawaited(ephemeral.delete().catchError((_) => ephemeral));
+    }
     super.dispose();
-  }
-
-  void _onPlayerUpdate() {
-    if (mounted) setState(() {});
   }
 
   Future<void> _initVideo() async {
     try {
       File? file;
-      if (widget.localFilePath != null &&
+      final cache = ref.read(mediaCacheServiceProvider);
+      if (widget.isViewOnce) {
+        if (widget.chatId != null &&
+            widget.chatId!.isNotEmpty &&
+            widget.mediaId != null &&
+            widget.mediaId!.isNotEmpty) {
+          final payload = await cache.fetchChatMediaBytesNoCache(
+            chatId: widget.chatId!,
+            mediaId: widget.mediaId!,
+            mimeType: widget.mimeType ?? 'video/mp4',
+          );
+          if (payload != null && payload.bytes.isNotEmpty) {
+            file = await cache.createEphemeralTempFile(
+              bytes: payload.bytes,
+              mimeType: payload.mimeType ?? widget.mimeType ?? 'video/mp4',
+              fileName: payload.fileName,
+            );
+            _ephemeralFile = file;
+          }
+        }
+      } else if (widget.localFilePath != null &&
           await File(widget.localFilePath!).exists()) {
         file = File(widget.localFilePath!);
       } else if (widget.chatId != null &&
           widget.chatId!.isNotEmpty &&
           widget.mediaId != null &&
-          widget.mediaId!.isNotEmpty) {
-        file = await ref.read(mediaCacheServiceProvider).getOrFetchChatMedia(
-              chatId: widget.chatId!,
-              mediaId: widget.mediaId!,
-              mimeType: widget.mimeType ?? 'video/mp4',
-            );
+          widget.mediaId!.isEmpty == false) {
+        file = await cache.getOrFetchChatMedia(
+          chatId: widget.chatId!,
+          mediaId: widget.mediaId!,
+          mimeType: widget.mimeType ?? 'video/mp4',
+        );
       }
 
       if (file == null || !await file.exists()) {
@@ -93,11 +127,18 @@ class _FullscreenVideoViewerState extends ConsumerState<FullscreenVideoViewer> {
       final controller = VideoPlayerController.file(file);
       await controller.initialize();
       await controller.setLooping(true);
-      controller.addListener(_onPlayerUpdate);
 
       if (!mounted) {
         await controller.dispose();
         return;
+      }
+
+      if (widget.isViewOnce) {
+        await widget.onViewOnceLoaded?.call();
+        if (!mounted) {
+          await controller.dispose();
+          return;
+        }
       }
 
       setState(() {
@@ -105,6 +146,14 @@ class _FullscreenVideoViewerState extends ConsumerState<FullscreenVideoViewer> {
         _loading = false;
       });
       await controller.play();
+    } on AppException catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+          _errorMessage = e.message;
+        });
+      }
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -116,7 +165,7 @@ class _FullscreenVideoViewerState extends ConsumerState<FullscreenVideoViewer> {
   }
 
   Future<void> _saveToGallery() async {
-    if (_isSaving || _resolvedFile == null) return;
+    if (_isSaving || _resolvedFile == null || widget.isViewOnce) return;
     final granted = await PermissionHelper.requestGallery(
       context,
       includeVideo: true,
@@ -158,21 +207,26 @@ class _FullscreenVideoViewerState extends ConsumerState<FullscreenVideoViewer> {
                 child: CircularProgressIndicator(color: Colors.white),
               )
             else if (_failed || c == null || !c.value.isInitialized)
-              const Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.videocam_off_rounded,
-                      color: Colors.white54,
-                      size: 56,
-                    ),
-                    SizedBox(height: 12),
-                    Text(
-                      'Não foi possível reproduzir este vídeo.',
-                      style: TextStyle(color: Colors.white70),
-                    ),
-                  ],
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.videocam_off_rounded,
+                        color: Colors.white54,
+                        size: 56,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        _errorMessage ??
+                            'Não foi possível reproduzir este vídeo.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                    ],
+                  ),
                 ),
               )
             else
@@ -213,7 +267,7 @@ class _FullscreenVideoViewerState extends ConsumerState<FullscreenVideoViewer> {
                     ],
                   ),
                   actions: [
-                    if (_resolvedFile != null)
+                    if (_resolvedFile != null && !widget.isViewOnce)
                       IconButton(
                         tooltip: 'Salvar na galeria',
                         onPressed: _isSaving ? null : _saveToGallery,
@@ -238,29 +292,34 @@ class _FullscreenVideoViewerState extends ConsumerState<FullscreenVideoViewer> {
 
             if (_showOverlay && c != null && c.value.isInitialized)
               Center(
-                child: GestureDetector(
-                  onTap: () {
-                    if (c.value.isPlaying) {
-                      c.pause();
-                    } else {
-                      c.play();
-                    }
+                child: ValueListenableBuilder<VideoPlayerValue>(
+                  valueListenable: c,
+                  builder: (context, value, _) {
+                    return GestureDetector(
+                      onTap: () {
+                        if (value.isPlaying) {
+                          c.pause();
+                        } else {
+                          c.play();
+                        }
+                      },
+                      child: Container(
+                        width: 64,
+                        height: 64,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          value.isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: Colors.white,
+                          size: 38,
+                        ),
+                      ),
+                    );
                   },
-                  child: Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.55),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      c.value.isPlaying
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      color: Colors.white,
-                      size: 38,
-                    ),
-                  ),
                 ),
               ),
 
@@ -274,64 +333,68 @@ class _FullscreenVideoViewerState extends ConsumerState<FullscreenVideoViewer> {
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
                   child: SafeArea(
                     top: false,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (widget.caption != null &&
-                            widget.caption!.trim().isNotEmpty) ...[
-                          Text(
-                            widget.caption!,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14.5,
-                              height: 1.35,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                        Row(
+                    child: ValueListenableBuilder<VideoPlayerValue>(
+                      valueListenable: c,
+                      builder: (context, value, _) {
+                        final maxMs = value.duration.inMilliseconds
+                            .toDouble()
+                            .clamp(1.0, double.infinity);
+                        final posMs = value.position.inMilliseconds
+                            .toDouble()
+                            .clamp(0.0, maxMs);
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              DateFormatter.formatDuration(c.value.position),
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 12,
-                                fontFeatures: [FontFeature.tabularFigures()],
+                            if (widget.caption != null &&
+                                widget.caption!.trim().isNotEmpty) ...[
+                              Text(
+                                widget.caption!,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14.5,
+                                  height: 1.35,
+                                ),
                               ),
-                            ),
-                            Expanded(
-                              child: Slider(
-                                value: c.value.position.inMilliseconds
-                                    .toDouble()
-                                    .clamp(
-                                      0.0,
-                                      c.value.duration.inMilliseconds
-                                          .toDouble()
-                                          .clamp(1.0, double.infinity),
-                                    ),
-                                min: 0,
-                                max: c.value.duration.inMilliseconds
-                                    .toDouble()
-                                    .clamp(1.0, double.infinity),
-                                activeColor: AppColors.emeraldBright,
-                                inactiveColor: Colors.white24,
-                                onChanged: (ms) {
-                                  c.seekTo(Duration(milliseconds: ms.round()));
-                                },
-                              ),
-                            ),
-                            Text(
-                              DateFormatter.formatDuration(c.value.duration),
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 12,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
+                              const SizedBox(height: 8),
+                            ],
+                            Row(
+                              children: [
+                                Text(
+                                  DateFormatter.formatDuration(value.position),
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                    fontFeatures: [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Slider(
+                                    value: posMs,
+                                    min: 0,
+                                    max: maxMs,
+                                    activeColor: AppColors.emeraldBright,
+                                    inactiveColor: Colors.white24,
+                                    onChanged: (ms) {
+                                      c.seekTo(
+                                        Duration(milliseconds: ms.round()),
+                                      );
+                                    },
+                                  ),
+                                ),
+                                Text(
+                                  DateFormatter.formatDuration(value.duration),
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                    fontFeatures: [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
-                        ),
-                      ],
+                        );
+                      },
                     ),
                   ),
                 ),

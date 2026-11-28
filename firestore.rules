@@ -67,30 +67,33 @@ service cloud.firestore {
       let mediaId = data.get('mediaId', null);
       let thumbB64 = data.get('thumbnailBase64', null);
       let fileName = data.get('fileName', null);
-      return data.type in ['text', 'image', 'audio', 'sticker', 'file', 'video']
+      return data.type in ['text', 'image', 'audio', 'sticker', 'file', 'video', 'poll']
         && (mediaId == null || (mediaId is string && mediaId.size() > 0 && mediaId.size() <= 128))
         && (thumbB64 == null || (thumbB64 is string && thumbB64.size() <= 32000))
         && (fileName == null || (fileName is string && fileName.size() <= 180))
         && (!('width' in data) || data.width == null || (data.width is int && data.width > 0 && data.width <= 1600))
         && (!('height' in data) || data.height == null || (data.height is int && data.height > 0 && data.height <= 1600))
-        && (!('durationMs' in data) || data.durationMs == null || (data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 180000))
+        && (!('durationMs' in data) || data.durationMs == null || (data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 240000))
         && (!('sizeBytes' in data) || data.sizeBytes == null || (
           data.sizeBytes is int && data.sizeBytes >= 0 && (
-            (data.type == 'image' && data.sizeBytes <= 700 * 1024)
-            || (data.type == 'audio' && data.sizeBytes <= 900 * 1024)
+            (data.type == 'image' && data.sizeBytes <= 1400 * 1024)
+            || (data.type == 'audio' && data.sizeBytes <= 2048 * 1024)
             || (data.type == 'sticker' && data.sizeBytes <= 100 * 1024)
-            || (data.type == 'file' && data.sizeBytes <= 680 * 1024)
-            || (data.type == 'video' && data.sizeBytes <= 700 * 1024)
-            || (data.type == 'text' && data.sizeBytes == 0)
+            || (data.type == 'file' && data.sizeBytes <= 4096 * 1024)
+            || (data.type == 'video' && data.sizeBytes <= 3500 * 1024)
+            || ((data.type == 'text' || data.type == 'poll') && data.sizeBytes == 0)
           )
         ));
     }
 
-    // Valida documento de mídia dedicado em chats/{chatId}/media/{mediaId}.
+    // Valida documento de mídia dedicado em chats/{chatId}/media/{mediaId} (único ou fatiado em chunks).
     function isValidMediaDocument(chatId, mediaId, data) {
+      let isChunked = data.get('isChunked', false);
+      let chunkCount = data.get('chunkCount', 0);
       return data.keys().hasOnly([
           'id', 'chatId', 'messageId', 'senderId', 'type', 'mimeType',
-          'fileName', 'data', 'sizeBytes', 'width', 'height', 'durationMs', 'createdAt'
+          'fileName', 'data', 'isChunked', 'chunkCount', 'sizeBytes',
+          'width', 'height', 'durationMs', 'createdAt'
         ])
         && data.id == mediaId
         && data.chatId == chatId
@@ -99,17 +102,20 @@ service cloud.firestore {
         && data.type in ['image', 'audio', 'sticker', 'file', 'video']
         && data.mimeType is string
         && (!('fileName' in data) || data.fileName == null || (data.fileName is string && data.fileName.size() <= 180))
+        && isChunked is bool
         && data.data is string
-        && data.data.size() > 0
-        && data.data.size() <= 980000
+        && (
+          (!isChunked && data.data.size() > 0 && data.data.size() <= 980000 && chunkCount == 0)
+          || (isChunked && data.data.size() == 0 && chunkCount is int && chunkCount >= 1 && chunkCount <= 10)
+        )
         && data.sizeBytes is int
         && data.sizeBytes > 0
         && (
-          (data.type == 'image' && data.sizeBytes <= 700 * 1024)
-          || (data.type == 'audio' && data.sizeBytes <= 900 * 1024)
+          (data.type == 'image' && data.sizeBytes <= 1400 * 1024)
+          || (data.type == 'audio' && data.sizeBytes <= 2048 * 1024)
           || (data.type == 'sticker' && data.sizeBytes <= 100 * 1024)
-          || (data.type == 'file' && data.sizeBytes <= 680 * 1024)
-          || (data.type == 'video' && data.sizeBytes <= 700 * 1024)
+          || (data.type == 'file' && data.sizeBytes <= 4096 * 1024)
+          || (data.type == 'video' && data.sizeBytes <= 3500 * 1024)
         );
     }
 
@@ -193,17 +199,42 @@ service cloud.firestore {
       // Permite exclusão do próprio documento de perfil durante encerramento da conta.
       allow delete: if isOwner(uid);
 
-      // Novo: subcoleção privada de dados da conta (e-mail), legível e gravável exclusivamente pelo dono.
+      // Subcoleção privada do usuário (conta e preferências sincronizadas), legível e gravável exclusivamente pelo dono.
       match /private/{docId} {
-        allow get: if isOwner(uid) && docId == 'account';
+        allow get: if isOwner(uid) && (docId == 'account' || docId == 'preferences');
         allow list: if false;
-        allow create, update: if isOwner(uid)
-          && docId == 'account'
-          && request.resource.data.keys().hasOnly(['email', 'updatedAt'])
-          && request.resource.data.email is string
-          && request.resource.data.email.size() >= 5
-          && request.resource.data.updatedAt is timestamp;
-        allow delete: if isOwner(uid) && docId == 'account';
+        allow create, update: if isOwner(uid) && (
+          (
+            docId == 'account'
+            && request.resource.data.keys().hasOnly(['email', 'updatedAt'])
+            && request.resource.data.email is string
+            && request.resource.data.email.size() >= 5
+            && request.resource.data.updatedAt is timestamp
+          )
+          || (
+            docId == 'preferences'
+            && request.resource.data.keys().hasOnly([
+              'mutedChatIds', 'pinnedChatIds', 'archivedChatIds',
+              'mutedStatusUids', 'statusPrivacyMode', 'statusCustomUids',
+              'notifSoundEnabled', 'notifVibrationEnabled', 'notifHidePreview',
+              'chatFontSize', 'enterToSend', 'autoDownloadMedia', 'updatedAt'
+            ])
+            && (!('mutedChatIds' in request.resource.data) || (request.resource.data.mutedChatIds is list && request.resource.data.mutedChatIds.size() <= 500))
+            && (!('pinnedChatIds' in request.resource.data) || (request.resource.data.pinnedChatIds is list && request.resource.data.pinnedChatIds.size() <= 200))
+            && (!('archivedChatIds' in request.resource.data) || (request.resource.data.archivedChatIds is list && request.resource.data.archivedChatIds.size() <= 500))
+            && (!('mutedStatusUids' in request.resource.data) || (request.resource.data.mutedStatusUids is list && request.resource.data.mutedStatusUids.size() <= 500))
+            && (!('statusPrivacyMode' in request.resource.data) || request.resource.data.statusPrivacyMode in ['all', 'favorites', 'custom'])
+            && (!('statusCustomUids' in request.resource.data) || (request.resource.data.statusCustomUids is list && request.resource.data.statusCustomUids.size() <= 500))
+            && (!('notifSoundEnabled' in request.resource.data) || request.resource.data.notifSoundEnabled is bool)
+            && (!('notifVibrationEnabled' in request.resource.data) || request.resource.data.notifVibrationEnabled is bool)
+            && (!('notifHidePreview' in request.resource.data) || request.resource.data.notifHidePreview is bool)
+            && (!('chatFontSize' in request.resource.data) || request.resource.data.chatFontSize in ['small', 'medium', 'large'])
+            && (!('enterToSend' in request.resource.data) || request.resource.data.enterToSend is bool)
+            && (!('autoDownloadMedia' in request.resource.data) || request.resource.data.autoDownloadMedia in ['always', 'wifi', 'never'])
+            && request.resource.data.updatedAt is timestamp
+          )
+        );
+        allow delete: if isOwner(uid) && (docId == 'account' || docId == 'preferences');
       }
 
       match /contacts/{contactUid} {
@@ -308,9 +339,42 @@ service cloud.firestore {
         && chatId == request.resource.data.participants[0] + '_' + request.resource.data.participants[1]
         && !isBlockedByOther(otherParticipant(request.resource.data.participants));
 
-      // Permite atualizar última mensagem, contadores e digitação aos participantes, bloqueando novas mensagens se houver bloqueio.
+      // Permite atualizar apenas campos conhecidos de metadados da conversa, preservando participants/createdAt e isolando blockedBy/typing por UID.
       allow update: if isChatParticipant(resource.data)
         && request.resource.data.participants == resource.data.participants
+        && request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'participantProfiles', 'blockedBy', 'lastMessage', 'lastMessageType',
+          'lastMessageId', 'lastMessageSenderId', 'lastMessageStatus',
+          'lastMessageClientAt', 'lastMessageAt', 'unreadCount', 'typing',
+          'pinnedMessage', 'updatedAt'
+        ])
+        && request.resource.data.get('blockedBy', {})
+            .diff(resource.data.get('blockedBy', {}))
+            .affectedKeys()
+            .hasOnly([request.auth.uid])
+        && request.resource.data.get('typing', {})
+            .diff(resource.data.get('typing', {}))
+            .affectedKeys()
+            .hasOnly([request.auth.uid])
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pinnedMessage'])
+          || request.resource.data.get('pinnedMessage', null) == null
+          || (
+            request.resource.data.pinnedMessage is map
+            && request.resource.data.pinnedMessage.keys().hasOnly([
+              'messageId', 'senderId', 'senderName', 'text', 'type', 'pinnedBy', 'pinnedAt'
+            ])
+            && request.resource.data.pinnedMessage.messageId is string
+            && request.resource.data.pinnedMessage.senderId is string
+            && request.resource.data.pinnedMessage.senderName is string
+            && request.resource.data.pinnedMessage.text is string
+            && request.resource.data.pinnedMessage.text.size() <= 300
+            && request.resource.data.pinnedMessage.type is string
+            && request.resource.data.pinnedMessage.pinnedBy == request.auth.uid
+            && request.resource.data.pinnedMessage.pinnedAt is int
+          )
+        )
         && (
           request.resource.data.get('lastMessageId', '') == resource.data.get('lastMessageId', '')
           || !resource.data.get('blockedBy', {}).get(otherParticipant(resource.data.participants), false)
@@ -338,6 +402,27 @@ service cloud.firestore {
         // Permite ao remetente apagar a mídia quando escolher "Apagar para todos".
         allow delete: if isChatParticipant(get(/databases/$(database)/documents/chats/$(chatId)).data)
           && resource.data.senderId == request.auth.uid;
+
+        // Pedaços (chunks) de mídia grande em base64 para superar 1 MB por documento no Plano Spark.
+        match /chunks/{chunkIndex} {
+          allow read: if isChatParticipant(get(/databases/$(database)/documents/chats/$(chatId)).data);
+
+          allow create: if isValidDirectChatId(chatId)
+            && isChatParticipant(getAfter(/databases/$(database)/documents/chats/$(chatId)).data)
+            && request.resource.data.keys().hasOnly(['index', 'senderId', 'data'])
+            && request.resource.data.senderId == request.auth.uid
+            && request.resource.data.index is int
+            && request.resource.data.index >= 0
+            && request.resource.data.index < 10
+            && request.resource.data.data is string
+            && request.resource.data.data.size() > 0
+            && request.resource.data.data.size() <= 760000;
+
+          allow update: if false;
+
+          allow delete: if isChatParticipant(get(/databases/$(database)/documents/chats/$(chatId)).data)
+            && resource.data.senderId == request.auth.uid;
+        }
       }
 
       // Valida atualização segura do mapa de reações (cada usuário só altera a própria chave).
@@ -358,11 +443,33 @@ service cloud.firestore {
           );
       }
 
+      // Valida atualização segura de votos em enquete (cada participante só altera seu próprio UID).
+      function isValidPollVotesUpdate(prevData, nextData) {
+        let prevVotes = prevData.get('pollVotes', {});
+        let nextVotes = nextData.get('pollVotes', {});
+        return nextVotes is map
+          && nextVotes.diff(prevVotes).affectedKeys().hasOnly([request.auth.uid])
+          && (
+            !(request.auth.uid in nextVotes)
+            || (
+              prevData.get('type', '') == 'poll'
+              && prevData.get('deletedForEveryone', false) == false
+              && nextVotes[request.auth.uid] is list
+              && nextVotes[request.auth.uid].size() >= 1
+              && nextVotes[request.auth.uid].size() <= 5
+              && (
+                prevData.get('pollAllowMultiple', false) == true
+                || nextVotes[request.auth.uid].size() == 1
+              )
+            )
+          );
+      }
+
       match /messages/{messageId} {
         // Permite ler mensagens exclusivamente aos participantes da conversa pai.
         allow read: if isChatParticipant(get(/databases/$(database)/documents/chats/$(chatId)).data);
 
-        // Permite criar mensagem de texto ou mídia apenas pelo remetente participante, validando tamanhos.
+        // Permite criar mensagem de texto, mídia ou enquete apenas pelo remetente participante, validando tamanhos.
         allow create: if isValidDirectChatId(chatId)
           && isChatParticipant(getAfter(/databases/$(database)/documents/chats/$(chatId)).data)
           && request.resource.data.senderId == request.auth.uid
@@ -371,6 +478,18 @@ service cloud.firestore {
           && request.resource.data.text.size() <= 4000
           && isValidMessageMedia(request.resource.data)
           && (!('isForwarded' in request.resource.data) || request.resource.data.isForwarded is bool)
+          && (!('isViewOnce' in request.resource.data) || request.resource.data.isViewOnce is bool)
+          && (!('openedBy' in request.resource.data) || (request.resource.data.openedBy is list && request.resource.data.openedBy.size() == 0))
+          && (!('pollAllowMultiple' in request.resource.data) || request.resource.data.pollAllowMultiple is bool)
+          && (!('pollVotes' in request.resource.data) || (request.resource.data.pollVotes is map && request.resource.data.pollVotes.size() == 0))
+          && (
+            request.resource.data.type != 'poll'
+            || (
+              request.resource.data.pollOptions is list
+              && request.resource.data.pollOptions.size() >= 2
+              && request.resource.data.pollOptions.size() <= 5
+            )
+          )
           && (!('reactions' in request.resource.data) || (request.resource.data.reactions is map && request.resource.data.reactions.size() == 0))
           && request.resource.data.status == 'sent'
           && request.resource.data.deletedForEveryone == false
@@ -379,35 +498,60 @@ service cloud.firestore {
               .get(otherParticipant(getAfter(/databases/$(database)/documents/chats/$(chatId)).data.participants), false)
           && !isBlockedByOther(otherParticipant(getAfter(/databases/$(database)/documents/chats/$(chatId)).data.participants));
 
-        // Permite recibos (entregue/lida/áudio ouvido), reações próprias ou ocultar para si; apagar para todos é exclusivo do remetente.
+        // Permite recibos (entregue/lida/áudio ouvido/secreta aberta), votos, reações ou ocultar para si; apagar para todos é exclusivo do remetente.
         allow update: if isChatParticipant(get(/databases/$(database)/documents/chats/$(chatId)).data)
           && request.resource.data.senderId == resource.data.senderId
           && request.resource.data.chatId == resource.data.chatId
           && request.resource.data.clientCreatedAt == resource.data.clientCreatedAt
           && (
             (
-              // Recibos (entregue/lida/áudio ouvido), reação própria ou ocultação local (apagar para mim).
-              request.resource.data.text == resource.data.text
+              // Recibos, abertura de mensagem secreta, voto em enquete, reação própria ou ocultação local.
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'deliveredAt', 'readAt', 'playedBy', 'openedBy',
+                'pollVotes', 'reactions', 'deletedFor'
+              ])
+              && request.resource.data.status in ['sent', 'delivered', 'read']
+              && request.resource.data.text == resource.data.text
               && request.resource.data.get('type', '') == resource.data.get('type', '')
               && request.resource.data.get('mediaId', null) == resource.data.get('mediaId', null)
               && request.resource.data.get('isForwarded', false) == resource.data.get('isForwarded', false)
+              && request.resource.data.get('isViewOnce', false) == resource.data.get('isViewOnce', false)
+              && request.resource.data.get('pollOptions', []) == resource.data.get('pollOptions', [])
+              && request.resource.data.get('pollAllowMultiple', false) == resource.data.get('pollAllowMultiple', false)
               && request.resource.data.deletedForEveryone == resource.data.deletedForEveryone
-              && (request.resource.data.deletedFor.hasAll(resource.data.deletedFor))
+              && request.resource.data.get('deletedFor', []) is list
+              && (request.resource.data.get('deletedFor', []).hasAll(resource.data.get('deletedFor', [])))
+              && request.resource.data.get('deletedFor', []).size() <= resource.data.get('deletedFor', []).size() + 1
               && (
-                request.resource.data.deletedFor.size() == resource.data.deletedFor.size()
-                || request.auth.uid in request.resource.data.deletedFor
+                request.resource.data.get('deletedFor', []).size() == resource.data.get('deletedFor', []).size()
+                || request.auth.uid in request.resource.data.get('deletedFor', [])
               )
+              && request.resource.data.get('playedBy', []) is list
               && request.resource.data.get('playedBy', []).hasAll(resource.data.get('playedBy', []))
+              && request.resource.data.get('playedBy', []).size() <= resource.data.get('playedBy', []).size() + 1
               && (
                 request.resource.data.get('playedBy', []).size() == resource.data.get('playedBy', []).size()
                 || request.auth.uid in request.resource.data.get('playedBy', [])
               )
+              && request.resource.data.get('openedBy', []) is list
+              && request.resource.data.get('openedBy', []).hasAll(resource.data.get('openedBy', []))
+              && request.resource.data.get('openedBy', []).size() <= resource.data.get('openedBy', []).size() + 1
+              && (
+                request.resource.data.get('openedBy', []).size() == resource.data.get('openedBy', []).size()
+                || request.auth.uid in request.resource.data.get('openedBy', [])
+              )
+              && isValidPollVotesUpdate(resource.data, request.resource.data)
               && isValidReactionMapUpdate(resource.data, request.resource.data)
             )
             ||
             (
               // Apagar para todos permitido exclusivamente para o remetente original da mensagem.
               resource.data.senderId == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'deletedForEveryone', 'text', 'mediaId', 'thumbnailBase64',
+                'assetPath', 'mediaUrl', 'thumbnailUrl', 'fileName',
+                'reactions', 'pollVotes', 'deletedAt'
+              ])
               && request.resource.data.deletedForEveryone == true
               && request.resource.data.text == ''
               && request.resource.data.get('mediaId', null) == null
@@ -415,7 +559,9 @@ service cloud.firestore {
               && request.resource.data.get('assetPath', null) == null
               && request.resource.data.get('mediaUrl', null) == null
               && request.resource.data.get('thumbnailUrl', null) == null
+              && request.resource.data.get('fileName', null) == null
               && request.resource.data.get('reactions', {}).size() == 0
+              && request.resource.data.get('pollVotes', {}).size() == 0
             )
           );
 
@@ -507,6 +653,12 @@ service cloud.firestore {
         allow delete: if isSignedIn()
           && get(/databases/$(database)/documents/statuses/$(statusId)).data.ownerUid == request.auth.uid;
       }
+    }
+
+    // Configuração pública de endpoints do app (ex.: URL do Zapinho IA), apenas leitura por usuários autenticados.
+    match /appConfig/{docId} {
+      allow get: if isSignedIn();
+      allow list, write: if false;
     }
 
     // Nega qualquer acesso a coleções não declaradas explicitamente por padrão.

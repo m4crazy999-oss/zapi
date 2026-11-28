@@ -469,6 +469,39 @@ class _CreateStatusScreenState extends ConsumerState<CreateStatusScreen> {
                         ),
                         const SizedBox(width: 8),
                         _StatusToolPill(
+                          icon: Icons.format_size_rounded,
+                          label: switch (_sizeIndex) {
+                            0 => 'Tamanho P',
+                            2 => 'Tamanho G',
+                            _ => 'Tamanho M',
+                          },
+                          onTap: () => setState(() {
+                            _sizeIndex = (_sizeIndex + 1) % _fontSizes.length;
+                          }),
+                        ),
+                        const SizedBox(width: 8),
+                        _StatusToolPill(
+                          icon: Icons.format_bold_rounded,
+                          label: 'Negrito',
+                          active: _isBold,
+                          onTap: () => setState(() => _isBold = !_isBold),
+                        ),
+                        const SizedBox(width: 8),
+                        _StatusToolPill(
+                          icon: Icons.format_italic_rounded,
+                          label: 'Itálico',
+                          active: _isItalic,
+                          onTap: () => setState(() => _isItalic = !_isItalic),
+                        ),
+                        const SizedBox(width: 8),
+                        _StatusToolPill(
+                          icon: Icons.format_color_fill_rounded,
+                          label: 'Destaque',
+                          active: _withPill,
+                          onTap: () => setState(() => _withPill = !_withPill),
+                        ),
+                        const SizedBox(width: 8),
+                        _StatusToolPill(
                           icon: _alignments[_alignIndex].$3,
                           label: 'Alinhar',
                           onTap: () => setState(() {

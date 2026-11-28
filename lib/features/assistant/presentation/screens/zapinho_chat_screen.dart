@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/app_exceptions.dart';
+import '../../../../core/utils/zapi_toast.dart';
+import '../../../../core/widgets/rich_message_text.dart';
 import '../../../../core/widgets/zapi_mascot.dart';
 import '../../data/zapinho_ai_service.dart';
 
@@ -14,6 +17,7 @@ class _ZapinhoMessage {
     required this.isUser,
     required this.text,
     this.sources = const [],
+    this.usedSearch = false,
     this.isError = false,
   });
 
@@ -21,11 +25,13 @@ class _ZapinhoMessage {
   final bool isUser;
   final String text;
   final List<ZapinhoSource> sources;
+  final bool usedSearch;
   final bool isError;
 
   _ZapinhoMessage copyWith({
     String? text,
     List<ZapinhoSource>? sources,
+    bool? usedSearch,
     bool? isError,
   }) {
     return _ZapinhoMessage(
@@ -33,21 +39,28 @@ class _ZapinhoMessage {
       isUser: isUser,
       text: text ?? this.text,
       sources: sources ?? this.sources,
+      usedSearch: usedSearch ?? this.usedSearch,
       isError: isError ?? this.isError,
     );
   }
 }
 
+const List<String> _kStarterPrompts = [
+  'O que o Zapi tem de único?',
+  'Me ajude a escrever uma resposta educada',
+  'Resuma as novidades de tecnologia hoje',
+  'Crie um roteiro rápido de viagem',
+];
+
 /// Tela de chat padrão com o assistente virtual Zapinho.
-class ZapinhoChatScreen extends StatefulWidget {
+class ZapinhoChatScreen extends ConsumerStatefulWidget {
   const ZapinhoChatScreen({super.key});
 
   @override
-  State<ZapinhoChatScreen> createState() => _ZapinhoChatScreenState();
+  ConsumerState<ZapinhoChatScreen> createState() => _ZapinhoChatScreenState();
 }
 
-class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
-  final _service = ZapinhoAiService();
+class _ZapinhoChatScreenState extends ConsumerState<ZapinhoChatScreen> {
   final _textController = TextEditingController();
   final _scrollController = ScrollController();
 
@@ -55,10 +68,11 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
   Timer? _typingRevealTimer;
   bool _isWaiting = false;
   bool _isSpeaking = false;
+  bool _useWebSearch = true;
   String? _lastFailedPrompt;
 
   static const String _welcomeMessage =
-      'Oi! Eu sou o Zapinho, seu assistente virtual. Pode me perguntar qualquer coisa ou pedir uma pesquisa na web!';
+      'Oi! Eu sou o Zapinho, seu assistente com IA no Zapi. Posso conversar, revisar textos, criar ideias ou pesquisar na web para você!';
 
   @override
   void dispose() {
@@ -93,8 +107,9 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
     final text = (overrideText ?? _textController.text).trim();
     if (text.isEmpty || _isWaiting || _isSpeaking) return;
 
-    final isRetry = overrideText != null;
-    if (!isRetry) {
+    final isRetry =
+        overrideText != null && _messages.isNotEmpty && _messages.last.isError;
+    if (overrideText == null) {
       _textController.clear();
     }
 
@@ -111,7 +126,7 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
     final replyId = 'zapinho-${DateTime.now().microsecondsSinceEpoch}';
 
     setState(() {
-      if (isRetry && _messages.isNotEmpty && _messages.last.isError) {
+      if (isRetry) {
         _messages.removeLast();
       } else {
         _messages.add(
@@ -136,13 +151,20 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
     _scrollToBottom();
 
     try {
-      final reply = await _service.ask(message: text, history: history);
+      final service = ref.read(zapinhoAiServiceProvider);
+      final reply = await service.ask(
+        message: text,
+        history: history,
+        useSearch: _useWebSearch,
+        mode: _useWebSearch ? 'balanced' : 'fast',
+      );
       if (!mounted) return;
       _lastFailedPrompt = null;
       _revealReplyWithSpeechAnimation(
         messageId: replyId,
         fullText: reply.text,
         sources: reply.sources,
+        usedSearch: reply.usedSearch,
       );
     } on AppException catch (e) {
       if (!mounted) return;
@@ -175,10 +197,11 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
     required String messageId,
     required String fullText,
     required List<ZapinhoSource> sources,
+    required bool usedSearch,
   }) {
     _typingRevealTimer?.cancel();
     var cursor = 0;
-    final step = (fullText.length / 26).ceil().clamp(3, 18);
+    final step = (fullText.length / 26).ceil().clamp(3, 22);
 
     setState(() {
       _isWaiting = false;
@@ -186,7 +209,7 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
     });
 
     _typingRevealTimer = Timer.periodic(
-      const Duration(milliseconds: 35),
+      const Duration(milliseconds: 30),
       (timer) {
         if (!mounted) {
           timer.cancel();
@@ -201,6 +224,7 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
             _messages[index] = _messages[index].copyWith(
               text: fullText.substring(0, cursor),
               sources: done ? sources : const [],
+              usedSearch: done && usedSearch,
             );
           }
           if (done) {
@@ -231,13 +255,13 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
       statusText = 'Respondendo...';
     } else if (_isWaiting) {
       headerMood = ZapiMascotMood.waiting;
-      statusText = 'Pesquisando e pensando...';
+      statusText = _useWebSearch ? 'Pesquisando na web...' : 'Pensando rápido...';
     } else if (_messages.isNotEmpty && _messages.last.isError) {
       headerMood = ZapiMascotMood.resting;
       statusText = 'Sem resposta no momento';
     } else {
       headerMood = ZapiMascotMood.happy;
-      statusText = 'Assistente virtual';
+      statusText = _useWebSearch ? 'IA com Pesquisa Web' : 'IA modo rápido';
     }
 
     return Scaffold(
@@ -278,6 +302,38 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
           ],
         ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: ActionChip(
+              avatar: Icon(
+                _useWebSearch ? Icons.public_rounded : Icons.bolt_rounded,
+                size: 15,
+                color: _useWebSearch ? accentColor : secondaryText,
+              ),
+              label: Text(
+                _useWebSearch ? 'Web' : 'Rápido',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: _useWebSearch ? accentColor : secondaryText,
+                ),
+              ),
+              side: BorderSide(
+                color: _useWebSearch
+                    ? accentColor.withValues(alpha: 0.4)
+                    : secondaryText.withValues(alpha: 0.25),
+              ),
+              backgroundColor: _useWebSearch
+                  ? accentColor.withValues(alpha: 0.12)
+                  : Colors.transparent,
+              onPressed: (_isWaiting || _isSpeaking)
+                  ? null
+                  : () {
+                      unawaited(HapticFeedback.selectionClick());
+                      setState(() => _useWebSearch = !_useWebSearch);
+                    },
+            ),
+          ),
           if (_messages.isNotEmpty)
             IconButton(
               tooltip: 'Nova conversa',
@@ -292,12 +348,35 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
             child: _messages.isEmpty
                 ? Center(
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(28),
-                      child: ZapiMascotWithBubble(
-                        mood: ZapiMascotMood.happy,
-                        mascotSize: 124,
-                        maxBubbleWidth: 300,
-                        message: _welcomeMessage,
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ZapiMascotWithBubble(
+                            mood: ZapiMascotMood.happy,
+                            mascotSize: 128,
+                            maxBubbleWidth: 310,
+                            message: _welcomeMessage,
+                          ),
+                          const SizedBox(height: 18),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.center,
+                            children: _kStarterPrompts.map((prompt) {
+                              return ActionChip(
+                                label: Text(
+                                  prompt,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                onPressed: () => _sendMessage(prompt),
+                              );
+                            }).toList(),
+                          ),
+                        ],
                       ),
                     ),
                   )
@@ -365,7 +444,9 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
                                       msg.text.isEmpty &&
                                       _isWaiting)
                                     Text(
-                                      'Zapinho pensando...',
+                                      _useWebSearch
+                                          ? 'Zapinho pesquisando...'
+                                          : 'Zapinho pensando...',
                                       style: TextStyle(
                                         fontSize: 13.5,
                                         color: secondaryText,
@@ -373,9 +454,11 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
                                       ),
                                     )
                                   else
-                                    SelectableText(
-                                      msg.text,
-                                      style: TextStyle(
+                                    RichMessageText(
+                                      text: msg.text,
+                                      isDark: isDark,
+                                      selectable: true,
+                                      baseStyle: TextStyle(
                                         fontSize: 14.5,
                                         height: 1.4,
                                         color: msg.isUser
@@ -384,9 +467,80 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
                                                 ? Theme.of(context)
                                                     .colorScheme
                                                     .error
-                                                : null),
+                                                : (isDark
+                                                    ? AppColors.darkTextPrimary
+                                                    : AppColors
+                                                        .lightTextPrimary)),
                                       ),
                                     ),
+                                  if (!msg.isUser &&
+                                      !msg.isError &&
+                                      msg.text.trim().isNotEmpty &&
+                                      !(isLast && _isSpeaking)) ...[
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          onTap: () async {
+                                            await Clipboard.setData(
+                                              ClipboardData(text: msg.text),
+                                            );
+                                            if (!context.mounted) return;
+                                            ZapiToast.showInfo(
+                                              context,
+                                              'Resposta copiada.',
+                                              bottomOffset: 80,
+                                            );
+                                          },
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4,
+                                              vertical: 2,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.copy_rounded,
+                                                  size: 13,
+                                                  color: secondaryText,
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  'Copiar',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: secondaryText,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        if (msg.usedSearch) ...[
+                                          const SizedBox(width: 10),
+                                          Icon(
+                                            Icons.public_rounded,
+                                            size: 13,
+                                            color: accentColor,
+                                          ),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            'Web',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: accentColor,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ],
                                   if (!msg.isUser &&
                                       msg.isError &&
                                       _lastFailedPrompt != null) ...[
@@ -427,16 +581,10 @@ class _ZapinhoChatScreenState extends State<ZapinhoChatScreen> {
                                                 ClipboardData(text: src.uri),
                                               );
                                               if (!context.mounted) return;
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                const SnackBar(
-                                                  content: Text(
-                                                    'Link copiado.',
-                                                  ),
-                                                  duration: Duration(
-                                                    seconds: 2,
-                                                  ),
-                                                ),
+                                              ZapiToast.showInfo(
+                                                context,
+                                                'Link copiado.',
+                                                bottomOffset: 80,
                                               );
                                             },
                                             child: Container(

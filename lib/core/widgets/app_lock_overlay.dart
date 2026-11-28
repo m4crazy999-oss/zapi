@@ -22,11 +22,80 @@ class _AppLockOverlayState extends ConsumerState<AppLockOverlay> {
   String? _errorText;
   bool _biometricAvailable = false;
   bool _biometricInFlight = false;
+  int _failedAttempts = 0;
+  DateTime? _lockoutUntil;
+  Timer? _lockoutTimer;
 
   @override
   void initState() {
     super.initState();
+    _syncLockoutFromPrefs(ref.read(chatPreferencesProvider));
     WidgetsBinding.instance.addPostFrameCallback((_) => _initBiometric());
+  }
+
+  @override
+  void dispose() {
+    _lockoutTimer?.cancel();
+    super.dispose();
+  }
+
+  void _syncLockoutFromPrefs(ChatPreferencesState prefs) {
+    _failedAttempts = prefs.appLockFailedAttempts;
+    final untilMs = prefs.appLockLockoutUntilMs;
+    if (untilMs != null) {
+      final until = DateTime.fromMillisecondsSinceEpoch(untilMs);
+      if (DateTime.now().isBefore(until)) {
+        _startLockoutUntil(until);
+      } else {
+        _lockoutUntil = null;
+      }
+    }
+  }
+
+  bool get _isLockedOut =>
+      _lockoutUntil != null && DateTime.now().isBefore(_lockoutUntil!);
+
+  int get _remainingLockSeconds {
+    final until = _lockoutUntil;
+    if (until == null) return 0;
+    final diff = until.difference(DateTime.now()).inSeconds;
+    return diff > 0 ? diff + 1 : 0;
+  }
+
+  void _startLockoutUntil(DateTime until) {
+    _lockoutTimer?.cancel();
+    _lockoutUntil = until;
+    final initialRem = _remainingLockSeconds;
+    if (initialRem <= 0) {
+      _lockoutUntil = null;
+      return;
+    }
+    _errorText = 'Muitas tentativas. Aguarde ${initialRem}s.';
+    _lockoutTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      final rem = _remainingLockSeconds;
+      if (rem <= 0) {
+        timer.cancel();
+        setState(() {
+          _lockoutUntil = null;
+          _errorText = null;
+        });
+      } else {
+        setState(() {
+          _errorText = 'Muitas tentativas. Aguarde ${rem}s.';
+        });
+      }
+    });
+  }
+
+  void _startLockoutCooldown(int seconds) {
+    final until = DateTime.now().add(Duration(seconds: seconds));
+    setState(() {
+      _startLockoutUntil(until);
+    });
   }
 
   Future<void> _initBiometric() async {
@@ -47,6 +116,12 @@ class _AppLockOverlayState extends ConsumerState<AppLockOverlay> {
       if (!mounted) return;
       if (ok) {
         unawaited(HapticFeedback.lightImpact());
+        _failedAttempts = 0;
+        _lockoutUntil = null;
+        _lockoutTimer?.cancel();
+        unawaited(
+          ref.read(chatPreferencesProvider.notifier).clearAppLockFailures(),
+        );
         ref.read(appLockControllerProvider.notifier).unlock();
       }
     } finally {
@@ -55,7 +130,7 @@ class _AppLockOverlayState extends ConsumerState<AppLockOverlay> {
   }
 
   void _onDigitTap(String digit) {
-    if (_pin.length >= 4) return;
+    if (_isLockedOut || _pin.length >= 4) return;
     unawaited(HapticFeedback.selectionClick());
     final next = '$_pin$digit';
     setState(() {
@@ -67,19 +142,58 @@ class _AppLockOverlayState extends ConsumerState<AppLockOverlay> {
       final hash = ref.read(chatPreferencesProvider).appLockPinHash;
       if (PinHasher.verifyPin(next, hash)) {
         unawaited(HapticFeedback.lightImpact());
+        _failedAttempts = 0;
+        _lockoutUntil = null;
+        _lockoutTimer?.cancel();
+        unawaited(
+          ref.read(chatPreferencesProvider.notifier).clearAppLockFailures(),
+        );
+        if (PinHasher.needsUpgrade(hash)) {
+          unawaited(
+            ref
+                .read(chatPreferencesProvider.notifier)
+                .enableAppLock(pinHash: PinHasher.createSaltedHash(next)),
+          );
+        }
         ref.read(appLockControllerProvider.notifier).unlock();
       } else {
         unawaited(HapticFeedback.heavyImpact());
+        _failedAttempts++;
         setState(() {
           _pin = '';
-          _errorText = 'PIN incorreto. Tente novamente.';
         });
+        if (_failedAttempts >= 5) {
+          final penaltySeconds = switch (_failedAttempts) {
+            5 => 30,
+            6 => 60,
+            _ => 120,
+          };
+          _startLockoutCooldown(penaltySeconds);
+          unawaited(
+            ref.read(chatPreferencesProvider.notifier).recordAppLockFailure(
+                  attempts: _failedAttempts,
+                  lockoutUntilMs: _lockoutUntil?.millisecondsSinceEpoch,
+                ),
+          );
+        } else {
+          final left = 5 - _failedAttempts;
+          setState(() {
+            _errorText = left == 1
+                ? 'PIN incorreto (última tentativa antes da pausa).'
+                : 'PIN incorreto. Tente novamente.';
+          });
+          unawaited(
+            ref.read(chatPreferencesProvider.notifier).recordAppLockFailure(
+                  attempts: _failedAttempts,
+                ),
+          );
+        }
       }
     }
   }
 
   void _onBackspace() {
-    if (_pin.isEmpty) return;
+    if (_isLockedOut || _pin.isEmpty) return;
     unawaited(HapticFeedback.selectionClick());
     setState(() {
       _pin = _pin.substring(0, _pin.length - 1);
@@ -162,6 +276,7 @@ class _AppLockOverlayState extends ConsumerState<AppLockOverlay> {
                       child: _errorText != null
                           ? Text(
                               _errorText!,
+                              textAlign: TextAlign.center,
                               style: TextStyle(
                                 color: Theme.of(context).colorScheme.error,
                                 fontSize: 12.5,
@@ -171,18 +286,25 @@ class _AppLockOverlayState extends ConsumerState<AppLockOverlay> {
                           : const SizedBox.shrink(),
                     ),
                     const SizedBox(height: 18),
-                    _PinPad(
-                      isDark: isDark,
-                      onDigit: _onDigitTap,
-                      onBackspace: _onBackspace,
-                      leftAction: showDeviceButton
-                          ? _PadIconButton(
-                              tooltip: 'Usar biometria',
-                              icon: Icons.fingerprint_rounded,
-                              color: AppColors.emerald,
-                              onTap: _triggerDeviceAuth,
-                            )
-                          : const SizedBox(width: 68, height: 68),
+                    IgnorePointer(
+                      ignoring: _isLockedOut,
+                      child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 180),
+                        opacity: _isLockedOut ? 0.45 : 1.0,
+                        child: _PinPad(
+                          isDark: isDark,
+                          onDigit: _onDigitTap,
+                          onBackspace: _onBackspace,
+                          leftAction: showDeviceButton
+                              ? _PadIconButton(
+                                  tooltip: 'Usar biometria',
+                                  icon: Icons.fingerprint_rounded,
+                                  color: AppColors.emerald,
+                                  onTap: _triggerDeviceAuth,
+                                )
+                              : const SizedBox(width: 68, height: 68),
+                        ),
+                      ),
                     ),
                   ],
                 ),

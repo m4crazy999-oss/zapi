@@ -41,6 +41,8 @@ class ImageBubbleContent extends ConsumerStatefulWidget {
 class _ImageBubbleContentState extends ConsumerState<ImageBubbleContent> {
   static final Map<String, Uint8List> _thumbMemoryCache = {};
   File? _resolvedFullFile;
+  bool _hasLocalFull = false;
+  bool _hasLocalThumb = false;
   bool _requestedFull = false;
   bool _awaitingManualDownload = false;
   bool _downloading = false;
@@ -48,17 +50,39 @@ class _ImageBubbleContentState extends ConsumerState<ImageBubbleContent> {
   @override
   void initState() {
     super.initState();
+    _checkLocalPaths();
     _resolveFullQuality();
   }
 
   @override
   void didUpdateWidget(covariant ImageBubbleContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.message.localMediaPath != widget.message.localMediaPath ||
+        oldWidget.message.localThumbnailPath !=
+            widget.message.localThumbnailPath) {
+      _checkLocalPaths();
+    }
     if (oldWidget.message.mediaId != widget.message.mediaId ||
         oldWidget.message.isUploading != widget.message.isUploading) {
       _requestedFull = false;
       _awaitingManualDownload = false;
       _resolveFullQuality();
+    }
+  }
+
+  Future<void> _checkLocalPaths() async {
+    final fullPath = widget.message.localMediaPath;
+    final thumbPath = widget.message.localThumbnailPath;
+    final fullExists =
+        fullPath != null && await File(fullPath).exists();
+    final thumbExists =
+        thumbPath != null && await File(thumbPath).exists();
+    if (!mounted) return;
+    if (_hasLocalFull != fullExists || _hasLocalThumb != thumbExists) {
+      setState(() {
+        _hasLocalFull = fullExists;
+        _hasLocalThumb = thumbExists;
+      });
     }
   }
 
@@ -95,7 +119,10 @@ class _ImageBubbleContentState extends ConsumerState<ImageBubbleContent> {
     }
 
     final localPath = msg.localMediaPath;
-    if (localPath != null && File(localPath).existsSync()) {
+    if (localPath != null && await File(localPath).exists()) {
+      if (mounted && !_hasLocalFull) {
+        setState(() => _hasLocalFull = true);
+      }
       return;
     }
 
@@ -185,11 +212,9 @@ class _ImageBubbleContentState extends ConsumerState<ImageBubbleContent> {
         : 1.0;
 
     final fullLocalPath = message.localMediaPath;
-    final hasFullLocal =
-        fullLocalPath != null && File(fullLocalPath).existsSync();
+    final hasFullLocal = fullLocalPath != null && _hasLocalFull;
     final fallbackLocalPath = message.localThumbnailPath;
-    final hasThumbLocal =
-        fallbackLocalPath != null && File(fallbackLocalPath).existsSync();
+    final hasThumbLocal = fallbackLocalPath != null && _hasLocalThumb;
     final thumbBytes = _decodeThumb(message.thumbnailBase64);
     final legacyNetworkUrl = message.thumbnailUrl ?? message.mediaUrl ?? '';
 
@@ -675,7 +700,8 @@ class _FileBubbleContentState extends ConsumerState<FileBubbleContent> {
 
   Future<File?> _resolveFile() async {
     final msg = widget.message;
-    if (msg.localMediaPath != null && File(msg.localMediaPath!).existsSync()) {
+    if (msg.localMediaPath != null &&
+        await File(msg.localMediaPath!).exists()) {
       return File(msg.localMediaPath!);
     }
     if (msg.chatId.isEmpty || msg.mediaId == null || msg.mediaId!.isEmpty) {

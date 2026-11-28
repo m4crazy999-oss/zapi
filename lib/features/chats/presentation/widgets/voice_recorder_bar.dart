@@ -534,7 +534,9 @@ class VoiceRecorderController {
           DateTime.now().difference(_startedAt!);
       elapsed = total;
       if (total >= AppConstants.maxAudioDuration) {
-        onFeedbackMessage('Limite de 3 minutos atingido. Enviando áudio...');
+        onFeedbackMessage(
+          'Limite de ${AppConstants.maxAudioDuration.inMinutes} minutos atingido. Enviando áudio...',
+        );
         await finishAndSend();
         return;
       }

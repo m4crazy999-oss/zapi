@@ -45,6 +45,46 @@ class AppLockBridge {
       });
     }
   }
+
+  static Future<void> setScreenSecure(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>(
+        'setScreenSecure',
+        {'enabled': enabled},
+      );
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>?> readSecureLockData() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('readSecureLockData');
+      if (raw is Map) {
+        return raw.map((key, value) => MapEntry(key.toString(), value));
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> writeSecureLockData(Map<String, dynamic> data) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>('writeSecureLockData', data);
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> clearSecureLockData() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>('clearSecureLockData');
+    } catch (_) {}
+  }
 }
 
 class AppLockController extends Notifier<bool> {

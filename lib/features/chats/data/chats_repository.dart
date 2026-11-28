@@ -7,6 +7,7 @@ import '../../../core/services/media_cache_service.dart';
 import '../../../core/utils/app_exceptions.dart';
 import '../../../core/utils/chat_id_helper.dart';
 import '../../../core/utils/firebase_error_mapper.dart';
+import '../../../core/utils/media_chunk_helper.dart';
 import '../../auth/domain/app_user.dart';
 import '../domain/chat_message.dart';
 import '../domain/chat_thread.dart';
@@ -85,6 +86,7 @@ class ChatsRepository {
     required bool chatExists,
     ReplyQuote? replyTo,
     bool isForwarded = false,
+    bool isViewOnce = false,
   }) async {
     final cleanText = text.trim();
     if (cleanText.isEmpty) return;
@@ -117,6 +119,8 @@ class ChatsRepository {
         'status': 'sent',
         'replyTo': replyTo?.toMap(),
         'isForwarded': isForwarded,
+        'isViewOnce': isViewOnce,
+        'openedBy': <String>[],
         'reactions': <String, String>{},
         'deletedFor': <String>[],
         'deletedForEveryone': false,
@@ -124,8 +128,78 @@ class ChatsRepository {
       preview: MessageTypes.previewLabel(
         type: MessageTypes.text,
         text: cleanText,
+        isViewOnce: isViewOnce,
       ),
       lastMessageType: MessageTypes.text,
+    );
+  }
+
+  Future<void> createPollMessage({
+    required String chatId,
+    required AppUser sender,
+    required AppUser recipient,
+    required String question,
+    required List<String> options,
+    required bool allowMultiple,
+    required bool chatExists,
+    ReplyQuote? replyTo,
+  }) async {
+    final cleanQuestion = question.trim();
+    if (cleanQuestion.isEmpty) {
+      throw const AppException('Digite a pergunta da enquete.');
+    }
+    if (cleanQuestion.length > 280) {
+      throw const AppException('A pergunta deve ter no máximo 280 caracteres.');
+    }
+
+    final cleanOptions = <String>[];
+    for (final raw in options) {
+      final clean = raw.trim();
+      if (clean.isNotEmpty) {
+        cleanOptions.add(clean.length > 100 ? clean.substring(0, 100) : clean);
+      }
+    }
+    if (cleanOptions.length < 2 || cleanOptions.length > 5) {
+      throw const AppException('Adicione de 2 a 5 opções na enquete.');
+    }
+
+    final messageRef =
+        _chatsRef.doc(chatId).collection(AppConstants.messagesSubcollection).doc();
+    final clientNow = DateTime.now().millisecondsSinceEpoch;
+
+    await _commitMessage(
+      chatId: chatId,
+      messageId: messageRef.id,
+      sender: sender,
+      recipient: recipient,
+      chatExists: chatExists,
+      clientCreatedAt: clientNow,
+      messagePayload: {
+        'id': messageRef.id,
+        'chatId': chatId,
+        'senderId': sender.uid,
+        'text': cleanQuestion,
+        'type': MessageTypes.poll,
+        'sizeBytes': 0,
+        'pollOptions': cleanOptions,
+        'pollAllowMultiple': allowMultiple,
+        'pollVotes': <String, List<int>>{},
+        'isViewOnce': false,
+        'openedBy': <String>[],
+        'clientCreatedAt': clientNow,
+        'createdAt': FieldValue.serverTimestamp(),
+        'status': 'sent',
+        'replyTo': replyTo?.toMap(),
+        'isForwarded': false,
+        'reactions': <String, String>{},
+        'deletedFor': <String>[],
+        'deletedForEveryone': false,
+      },
+      preview: MessageTypes.previewLabel(
+        type: MessageTypes.poll,
+        text: cleanQuestion,
+      ),
+      lastMessageType: MessageTypes.poll,
     );
   }
 
@@ -149,6 +223,7 @@ class ChatsRepository {
     bool? knownChatExists,
     ReplyQuote? replyTo,
     bool isForwarded = false,
+    bool isViewOnce = false,
   }) async {
     final cleanCaption = text.trim();
     if (cleanCaption.length > AppConstants.maxMessageLength) {
@@ -165,10 +240,15 @@ class ChatsRepository {
         : null;
 
     Map<String, dynamic>? mediaPayload;
+    List<String>? mediaChunks;
     if (mediaId != null &&
         mediaId.isNotEmpty &&
         mediaDataBase64 != null &&
         mediaDataBase64.isNotEmpty) {
+      final chunked = MediaChunkHelper.shouldChunk(mediaDataBase64);
+      if (chunked) {
+        mediaChunks = MediaChunkHelper.splitBase64(mediaDataBase64);
+      }
       mediaPayload = {
         'id': mediaId,
         'chatId': chatId,
@@ -177,7 +257,9 @@ class ChatsRepository {
         'type': type,
         'mimeType': mimeType ?? 'application/octet-stream',
         if (safeFileName != null) 'fileName': safeFileName,
-        'data': mediaDataBase64,
+        'data': chunked ? '' : mediaDataBase64,
+        'isChunked': chunked,
+        'chunkCount': mediaChunks?.length ?? 0,
         'sizeBytes': sizeBytes ?? 0,
         'width': width,
         'height': height,
@@ -195,6 +277,7 @@ class ChatsRepository {
       clientCreatedAt: clientCreatedAt,
       mediaId: mediaId,
       mediaPayload: mediaPayload,
+      mediaChunks: mediaChunks,
       messagePayload: {
         'id': messageId,
         'chatId': chatId,
@@ -210,6 +293,8 @@ class ChatsRepository {
         'mimeType': mimeType,
         if (safeFileName != null) 'fileName': safeFileName,
         'playedBy': <String>[],
+        'openedBy': <String>[],
+        'isViewOnce': isViewOnce,
         'reactions': <String, String>{},
         'isForwarded': isForwarded,
         'clientCreatedAt': clientCreatedAt,
@@ -224,6 +309,7 @@ class ChatsRepository {
         text: cleanCaption,
         durationMs: durationMs,
         fileName: safeFileName,
+        isViewOnce: isViewOnce,
       ),
       lastMessageType: type,
     );
@@ -291,6 +377,7 @@ class ChatsRepository {
     required String lastMessageType,
     String? mediaId,
     Map<String, dynamic>? mediaPayload,
+    List<String>? mediaChunks,
   }) async {
     final chatRef = _chatsRef.doc(chatId);
     final messageRef =
@@ -328,6 +415,17 @@ class ChatsRepository {
         final mediaRef =
             chatRef.collection(AppConstants.mediaSubcollection).doc(mediaId);
         batch.set(mediaRef, mediaPayload);
+        if (mediaChunks != null && mediaChunks.isNotEmpty) {
+          final chunksCol =
+              mediaRef.collection(AppConstants.mediaChunksSubcollection);
+          for (var i = 0; i < mediaChunks.length; i++) {
+            batch.set(chunksCol.doc('$i'), {
+              'index': i,
+              'senderId': sender.uid,
+              'data': mediaChunks[i],
+            });
+          }
+        }
       }
 
       batch.set(messageRef, messagePayload);
@@ -687,6 +785,105 @@ class ChatsRepository {
     } catch (_) {}
   }
 
+  Future<void> votePoll({
+    required String chatId,
+    required String messageId,
+    required String uid,
+    required int optionIndex,
+    required List<int> currentUserPicks,
+    required bool allowMultiple,
+  }) async {
+    if (chatId.isEmpty || messageId.isEmpty || uid.isEmpty) return;
+    final nextPicks = List<int>.from(currentUserPicks);
+    if (allowMultiple) {
+      if (nextPicks.contains(optionIndex)) {
+        nextPicks.remove(optionIndex);
+      } else {
+        nextPicks.add(optionIndex);
+      }
+    } else {
+      if (nextPicks.length == 1 && nextPicks.first == optionIndex) {
+        nextPicks.clear();
+      } else {
+        nextPicks
+          ..clear()
+          ..add(optionIndex);
+      }
+    }
+
+    try {
+      await _chatsRef
+          .doc(chatId)
+          .collection(AppConstants.messagesSubcollection)
+          .doc(messageId)
+          .update({
+        'pollVotes.$uid':
+            nextPicks.isEmpty ? FieldValue.delete() : nextPicks,
+      }).timeout(const Duration(seconds: 6));
+    } catch (error) {
+      throw FirebaseErrorMapper.map(error);
+    }
+  }
+
+  Future<void> markViewOnceOpened({
+    required String chatId,
+    required String messageId,
+    required String uid,
+  }) async {
+    if (chatId.isEmpty || messageId.isEmpty || uid.isEmpty) return;
+    try {
+      await _chatsRef
+          .doc(chatId)
+          .collection(AppConstants.messagesSubcollection)
+          .doc(messageId)
+          .update({
+        'openedBy': FieldValue.arrayUnion([uid]),
+      }).timeout(const Duration(seconds: 5));
+    } catch (error) {
+      throw FirebaseErrorMapper.map(error);
+    }
+  }
+
+  Future<void> pinMessage({
+    required String chatId,
+    required ChatMessage message,
+    required String senderLabel,
+    required String pinnedByUid,
+  }) async {
+    if (chatId.isEmpty || pinnedByUid.isEmpty) return;
+    final preview = message.quotePreviewText.trim();
+    final safeText = preview.length > 240 ? '${preview.substring(0, 237)}...' : preview;
+    final pinned = PinnedChatMessage(
+      messageId: message.id,
+      senderId: message.senderId,
+      senderName: senderLabel,
+      text: safeText.isEmpty ? 'Mensagem fixada' : safeText,
+      type: message.type,
+      pinnedBy: pinnedByUid,
+      pinnedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    try {
+      await _chatsRef.doc(chatId).update({
+        'pinnedMessage': pinned.toMap(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }).timeout(const Duration(seconds: 6));
+    } catch (error) {
+      throw FirebaseErrorMapper.map(error);
+    }
+  }
+
+  Future<void> unpinMessage({required String chatId}) async {
+    if (chatId.isEmpty) return;
+    try {
+      await _chatsRef.doc(chatId).update({
+        'pinnedMessage': null,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }).timeout(const Duration(seconds: 6));
+    } catch (error) {
+      throw FirebaseErrorMapper.map(error);
+    }
+  }
+
   Future<void> toggleReaction({
     required String chatId,
     required String messageId,
@@ -741,6 +938,35 @@ class ChatsRepository {
       final msgRef =
           chatRef.collection(AppConstants.messagesSubcollection).doc(messageId);
 
+      List<DocumentReference<Map<String, dynamic>>> chunkRefs = const [];
+      if (mediaId != null && mediaId.isNotEmpty) {
+        try {
+          final mediaRef =
+              chatRef.collection(AppConstants.mediaSubcollection).doc(mediaId);
+          final chunkSnap = await mediaRef
+              .collection(AppConstants.mediaChunksSubcollection)
+              .get()
+              .timeout(const Duration(seconds: 8));
+          if (chunkSnap.docs.isNotEmpty) {
+            chunkRefs = chunkSnap.docs.map((d) => d.reference).toList();
+          } else {
+            final mediaSnap =
+                await mediaRef.get().timeout(const Duration(seconds: 4));
+            final chunkCount =
+                (mediaSnap.data()?['chunkCount'] as num?)?.toInt() ?? 0;
+            if (chunkCount > 0 &&
+                chunkCount <= AppConstants.firestoreMediaMaxChunks) {
+              chunkRefs = List.generate(
+                chunkCount,
+                (i) => mediaRef
+                    .collection(AppConstants.mediaChunksSubcollection)
+                    .doc('$i'),
+              );
+            }
+          }
+        } catch (_) {}
+      }
+
       final batch = _firestore.batch();
       batch.update(msgRef, {
         'deletedForEveryone': true,
@@ -751,9 +977,13 @@ class ChatsRepository {
         'thumbnailUrl': null,
         'fileName': null,
         'reactions': <String, String>{},
+        'pollVotes': <String, List<int>>{},
         'deletedAt': FieldValue.serverTimestamp(),
       });
       if (mediaId != null && mediaId.isNotEmpty) {
+        for (final ref in chunkRefs) {
+          batch.delete(ref);
+        }
         batch.delete(
           chatRef.collection(AppConstants.mediaSubcollection).doc(mediaId),
         );

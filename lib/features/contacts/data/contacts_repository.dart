@@ -41,7 +41,7 @@ class ContactsRepository {
     required String rawIdentifier,
     required String currentUid,
   }) async {
-    final trimmed = rawIdentifier.trim();
+    final trimmed = PublicIdHelper.extractSearchIdentifier(rawIdentifier);
     if (trimmed.isEmpty) {
       throw const AppException('Digite o ID ou @usuário para buscar.');
     }

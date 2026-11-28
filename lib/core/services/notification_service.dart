@@ -65,6 +65,15 @@ class NotificationService {
     } catch (_) {}
   }
 
+  static Future<void> syncNativeMutedChats(Iterable<String> chatIds) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _bgChannel.invokeMethod<void>('setMutedChatIds', {
+        'chatIds': chatIds.toList(),
+      });
+    } catch (_) {}
+  }
+
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _chatsSub;
   final Map<String, String> _lastNotifiedMessageByChat = {};
   bool _seededInitialSnapshot = false;

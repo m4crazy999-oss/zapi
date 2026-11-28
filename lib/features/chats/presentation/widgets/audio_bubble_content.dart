@@ -60,7 +60,7 @@ class _AudioBubbleContentState extends ConsumerState<AudioBubbleContent> {
     final label = widget.isMine ? 'Você' : widget.senderLabel;
 
     final hasLocal = message.localMediaPath != null &&
-        File(message.localMediaPath!).existsSync();
+        await File(message.localMediaPath!).exists();
 
     if (hasLocal) {
       await ref.read(audioPlaybackProvider.notifier).togglePlay(

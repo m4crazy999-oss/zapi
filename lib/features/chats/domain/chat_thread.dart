@@ -46,6 +46,50 @@ class ChatParticipantProfile {
   }
 }
 
+class PinnedChatMessage {
+  const PinnedChatMessage({
+    required this.messageId,
+    required this.senderId,
+    required this.senderName,
+    required this.text,
+    required this.type,
+    required this.pinnedBy,
+    required this.pinnedAt,
+  });
+
+  final String messageId;
+  final String senderId;
+  final String senderName;
+  final String text;
+  final String type;
+  final String pinnedBy;
+  final int pinnedAt;
+
+  factory PinnedChatMessage.fromMap(Map<String, dynamic> map) {
+    return PinnedChatMessage(
+      messageId: (map['messageId'] as String?) ?? '',
+      senderId: (map['senderId'] as String?) ?? '',
+      senderName: (map['senderName'] as String?) ?? '',
+      text: (map['text'] as String?) ?? '',
+      type: (map['type'] as String?) ?? 'text',
+      pinnedBy: (map['pinnedBy'] as String?) ?? '',
+      pinnedAt: (map['pinnedAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'messageId': messageId,
+      'senderId': senderId,
+      'senderName': senderName,
+      'text': text,
+      'type': type,
+      'pinnedBy': pinnedBy,
+      'pinnedAt': pinnedAt,
+    };
+  }
+}
+
 class ChatThread {
   const ChatThread({
     required this.chatId,
@@ -60,6 +104,7 @@ class ChatThread {
     this.lastMessageType,
     this.lastMessageSenderId,
     this.lastMessageAt,
+    this.pinnedMessage,
     this.hasPendingWrites = false,
   });
 
@@ -75,6 +120,7 @@ class ChatThread {
   final Map<String, int> unreadCount;
   final Map<String, DateTime> typingAt;
   final Map<String, bool> blockedBy;
+  final PinnedChatMessage? pinnedMessage;
   final bool hasPendingWrites;
 
   String otherParticipantUid(String currentUid) {
@@ -151,6 +197,11 @@ class ChatThread {
       });
     }
 
+    final rawPinned = data['pinnedMessage'];
+    final pinnedMessage = rawPinned is Map
+        ? PinnedChatMessage.fromMap(Map<String, dynamic>.from(rawPinned))
+        : null;
+
     final rawClientAt = data['lastMessageClientAt'];
     final clientDate = rawClientAt is int
         ? DateTime.fromMillisecondsSinceEpoch(rawClientAt)
@@ -171,6 +222,10 @@ class ChatThread {
       unreadCount: unreadMap,
       typingAt: typingMap,
       blockedBy: blockedMap,
+      pinnedMessage:
+          pinnedMessage != null && pinnedMessage.messageId.isNotEmpty
+              ? pinnedMessage
+              : null,
       hasPendingWrites: doc.metadata.hasPendingWrites,
     );
   }

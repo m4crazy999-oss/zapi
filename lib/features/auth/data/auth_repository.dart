@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/app_exceptions.dart';
@@ -327,8 +328,9 @@ class AuthRepository {
           .toLowerCase();
 
       const maxAttempts = 5;
+      var forceNewId = !hasValidPublicId;
       for (var attempt = 0; attempt < maxAttempts; attempt++) {
-        final candidateId = !hasValidPublicId
+        final candidateId = forceNewId
             ? PublicIdHelper.generate()
             : PublicIdHelper.normalize(existingPublicId);
         final publicIdRef = _firestore
@@ -386,7 +388,7 @@ class AuthRepository {
             updates['displayName'] =
                 fallbackName.length >= 2 ? fallbackName : 'Usuário Zapi';
           }
-          if (!hasValidPublicId) {
+          if (forceNewId || candidateId != existingPublicId) {
             updates['publicId'] = candidateId;
           }
           if (normalizedUsername != rawUsername) {
@@ -413,6 +415,7 @@ class AuthRepository {
           _migratedUids.add(user.uid);
           break;
         }
+        forceNewId = true;
       }
     } catch (error) {
       if (rethrowOnError) {
@@ -584,6 +587,16 @@ class AuthRepository {
         }
       } catch (_) {}
 
+      final prefsRef = userRef
+          .collection(AppConstants.privateSubcollection)
+          .doc(AppConstants.privatePreferencesDoc);
+      try {
+        final prefsSnap = await prefsRef.get();
+        if (prefsSnap.exists) {
+          refsToDelete.add(prefsRef);
+        }
+      } catch (_) {}
+
       if (username != null && username.isNotEmpty) {
         final usernameRef = _firestore
             .collection(AppConstants.usernamesCollection)
@@ -613,6 +626,46 @@ class AuthRepository {
       if (userSnap.exists) {
         refsToDelete.add(userRef);
       }
+
+      try {
+        final chatsSnap = await _firestore
+            .collection(AppConstants.chatsCollection)
+            .where('participants', arrayContains: user.uid)
+            .get()
+            .timeout(const Duration(seconds: 6));
+        if (chatsSnap.docs.isNotEmpty) {
+          final anonymizedProfile = <String, dynamic>{
+            'uid': user.uid,
+            'displayName': 'Conta excluída',
+            'username': '',
+            'about': '',
+            'bannerPreset': AppConstants.defaultBannerPreset,
+            'photoBase64': null,
+            'photoUrl': null,
+          };
+          const chatBatchSize = 400;
+          for (var i = 0; i < chatsSnap.docs.length; i += chatBatchSize) {
+            final batch = _firestore.batch();
+            final end = (i + chatBatchSize < chatsSnap.docs.length)
+                ? i + chatBatchSize
+                : chatsSnap.docs.length;
+            for (var j = i; j < end; j++) {
+              batch.update(chatsSnap.docs[j].reference, {
+                'participantProfiles.${user.uid}': anonymizedProfile,
+                'updatedAt': FieldValue.serverTimestamp(),
+              });
+            }
+            await batch.commit().timeout(const Duration(seconds: 6));
+          }
+        }
+      } catch (_) {}
+
+      try {
+        await FirebaseDatabase.instance
+            .ref('${AppConstants.rtdbPresencePath}/${user.uid}')
+            .remove()
+            .timeout(const Duration(seconds: 4));
+      } catch (_) {}
 
       if (refsToDelete.isNotEmpty) {
         try {

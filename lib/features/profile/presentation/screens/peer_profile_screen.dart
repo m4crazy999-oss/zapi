@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +23,7 @@ import '../../../chats/presentation/providers/chats_providers.dart';
 import '../../../contacts/domain/app_contact.dart';
 import '../../../contacts/presentation/providers/contacts_providers.dart';
 import '../providers/profile_providers.dart';
+import '../widgets/shared_media_sheet.dart';
 
 class PeerProfileScreen extends ConsumerStatefulWidget {
   const PeerProfileScreen({
@@ -44,6 +44,7 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
   String get _myUid => ref.read(firebaseAuthProvider).currentUser?.uid ?? '';
 
   String get _peerUid {
+    if (_myUid.isEmpty) return '';
     final parts = widget.chatId.split('_');
     if (parts.length == 2) {
       return parts[0] == _myUid ? parts[1] : parts[0];
@@ -51,7 +52,7 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
     return '';
   }
 
-  Future<void> _copyText(String value, String label) async {
+  Future<void> _copyText(String value) async {
     await Clipboard.setData(ClipboardData(text: value));
     await HapticFeedback.lightImpact();
   }
@@ -161,7 +162,10 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
         ],
       ),
     );
-    controller.dispose();
+    Future<void>.delayed(
+      const Duration(milliseconds: 350),
+      controller.dispose,
+    );
     if (updated == null) return;
 
     setState(() => _isUpdatingContact = true);
@@ -369,14 +373,14 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (sheetCtx) => _SharedMediaSheet(
+      builder: (sheetCtx) => SharedMediaSheet(
         mediaItems: mediaItems,
         fileItems: fileItems,
         linkItems: linkItems,
         initialTab: initialTab,
         onOpenMedia: (msg) => _openSharedMediaMessage(msg),
         onCopyLink: (url) async {
-          await _copyText(url, 'Link');
+          await _copyText(url);
           if (sheetCtx.mounted) {
             ZapiToast.showInfo(sheetCtx, 'Link copiado.');
           }
@@ -612,7 +616,10 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
                             ),
                           ),
                           TextButton.icon(
-                            onPressed: () => _copyText(publicId, 'ID'),
+                            onPressed: () {
+                              _copyText(publicId);
+                              ZapiToast.showInfo(context, 'ID copiado.');
+                            },
                             icon: const Icon(Icons.copy_rounded, size: 16),
                             label: const Text('Copiar'),
                           ),
@@ -741,7 +748,7 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
                           separatorBuilder: (_, __) => const SizedBox(width: 8),
                           itemBuilder: (context, index) {
                             final msg = sharedMedia[index];
-                            return _MediaThumbTile(
+                            return SharedMediaThumbTile(
                               message: msg,
                               size: 66,
                               onTap: () => _openSharedMediaMessage(msg),
@@ -870,230 +877,6 @@ class _PeerProfileScreenState extends ConsumerState<PeerProfileScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _MediaThumbTile extends StatelessWidget {
-  const _MediaThumbTile({
-    required this.message,
-    required this.size,
-    required this.onTap,
-  });
-
-  final ChatMessage message;
-  final double size;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final rawThumb = message.thumbnailBase64?.trim();
-    Uint8List? thumbBytes;
-    if (rawThumb != null && rawThumb.isNotEmpty) {
-      try {
-        thumbBytes = base64Decode(
-          rawThumb.contains(',') ? rawThumb.split(',').last : rawThumb,
-        );
-      } catch (_) {}
-    }
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          width: size,
-          height: size,
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (thumbBytes != null)
-                Image.memory(
-                  thumbBytes,
-                  fit: BoxFit.cover,
-                  gaplessPlayback: true,
-                )
-              else
-                Icon(
-                  message.isVideo
-                      ? Icons.videocam_rounded
-                      : Icons.image_rounded,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              if (message.isVideo)
-                const Center(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.all(6),
-                      child: Icon(
-                        Icons.play_arrow_rounded,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SharedMediaSheet extends StatelessWidget {
-  const _SharedMediaSheet({
-    required this.mediaItems,
-    required this.fileItems,
-    required this.linkItems,
-    required this.initialTab,
-    required this.onOpenMedia,
-    required this.onCopyLink,
-  });
-
-  final List<ChatMessage> mediaItems;
-  final List<ChatMessage> fileItems;
-  final List<({String url, ChatMessage message})> linkItems;
-  final int initialTab;
-  final Future<void> Function(ChatMessage msg) onOpenMedia;
-  final Future<void> Function(String url) onCopyLink;
-
-  String _formatBytes(int? bytes) {
-    if (bytes == null || bytes <= 0) return '';
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.72,
-      minChildSize: 0.45,
-      maxChildSize: 0.92,
-      builder: (context, scrollController) {
-        return DefaultTabController(
-          length: 3,
-          initialIndex: initialTab.clamp(0, 2),
-          child: Column(
-            children: [
-              const TabBar(
-                tabs: [
-                  Tab(text: 'Mídias'),
-                  Tab(text: 'Arquivos'),
-                  Tab(text: 'Links'),
-                ],
-              ),
-              Expanded(
-                child: TabBarView(
-                  children: [
-                    if (mediaItems.isEmpty)
-                      const Center(child: Text('Nenhuma foto ou vídeo ainda.'))
-                    else
-                      GridView.builder(
-                        controller: scrollController,
-                        padding: const EdgeInsets.all(14),
-                        itemCount: mediaItems.length,
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
-                          crossAxisSpacing: 8,
-                          mainAxisSpacing: 8,
-                        ),
-                        itemBuilder: (context, index) {
-                          final msg = mediaItems[index];
-                          return _MediaThumbTile(
-                            message: msg,
-                            size: double.infinity,
-                            onTap: () => onOpenMedia(msg),
-                          );
-                        },
-                      ),
-                    if (fileItems.isEmpty)
-                      const Center(child: Text('Nenhum arquivo ainda.'))
-                    else
-                      ListView.separated(
-                        controller: scrollController,
-                        padding: const EdgeInsets.all(14),
-                        itemCount: fileItems.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (context, index) {
-                          final msg = fileItems[index];
-                          final sizeLabel = _formatBytes(msg.sizeBytes);
-                          final timeLabel = DateFormatter.formatTime(
-                            msg.effectiveTime,
-                          );
-                          return ListTile(
-                            leading: const CircleAvatar(
-                              child: Icon(Icons.insert_drive_file_rounded),
-                            ),
-                            title: Text(
-                              msg.fileName ?? 'Arquivo',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Text(
-                              sizeLabel.isNotEmpty
-                                  ? '$sizeLabel • $timeLabel'
-                                  : timeLabel,
-                            ),
-                            trailing: const Icon(Icons.open_in_new_rounded),
-                            onTap: () => onOpenMedia(msg),
-                          );
-                        },
-                      ),
-                    if (linkItems.isEmpty)
-                      const Center(child: Text('Nenhum link encontrado.'))
-                    else
-                      ListView.separated(
-                        controller: scrollController,
-                        padding: const EdgeInsets.all(14),
-                        itemCount: linkItems.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (context, index) {
-                          final entry = linkItems[index];
-                          return ListTile(
-                            leading: const CircleAvatar(
-                              child: Icon(Icons.link_rounded),
-                            ),
-                            title: Text(
-                              entry.url,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            subtitle: Text(
-                              DateFormatter.formatTime(
-                                entry.message.effectiveTime,
-                              ),
-                            ),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.copy_rounded),
-                              tooltip: 'Copiar link',
-                              onPressed: () => onCopyLink(entry.url),
-                            ),
-                            onTap: () => onCopyLink(entry.url),
-                          );
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 }

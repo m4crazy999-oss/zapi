@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../../../core/constants/app_constants.dart';
 import '../../../../core/services/app_update_service.dart';
 import '../../../../core/services/chat_preferences_service.dart';
 import '../../../../core/services/media_cache_service.dart';
@@ -12,17 +13,18 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/utils/app_exceptions.dart';
 import '../../../../core/utils/chat_id_helper.dart';
-import '../../../../core/utils/validators.dart';
 import '../../../../core/utils/zapi_toast.dart';
 import '../../../../core/widgets/chat_wallpaper.dart';
 import '../../../../core/widgets/update_dialog.dart';
 import '../../../../core/widgets/zapi_avatar.dart';
+import '../../../auth/domain/app_user.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../chats/domain/chat_thread.dart';
 import '../../../chats/presentation/providers/chats_providers.dart';
 import '../../../contacts/presentation/providers/contacts_providers.dart';
 import '../../../profile/presentation/providers/profile_providers.dart';
 import '../widgets/app_lock_sheet.dart';
+import '../widgets/settings_dialogs.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -156,22 +158,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     final accent = isDark ? AppColors.emeraldBright : AppColors.emeraldDark;
     const highlights = [
       (
-        icon: Icons.graphic_eq_rounded,
-        title: 'Áudio e gravação renovados',
+        icon: Icons.qr_code_2_rounded,
+        title: 'QR Code real e links zapi://',
         body:
-            'Pausa instantânea com barra compacta no topo, preview antes de enviar e envio rápido para outras conversas.',
+            'Compartilhe seu QR Code escaneável do perfil, cole links zapi:// ao adicionar amigos e sincronize preferências entre aparelhos.',
       ),
       (
         icon: Icons.palette_rounded,
         title: 'Editor de fotos e Status avançados',
         body:
-            'Filtros de cor, ajuste de brilho, texto arrastável com rotação e escala sobre foto de fundo e anel segmentado no Status.',
+            'Filtros de cor, controle de brilho, texto com tamanho, negrito, itálico e destaque no Status além de áudio e player estáveis.',
       ),
       (
         icon: Icons.tune_rounded,
         title: 'Mais controle e privacidade',
         body:
-            'Escolha quem pode te adicionar, oculte prévias nas notificações, personalize a cor de destaque e gerencie o cache local.',
+            'PIN reforçado, regras de privacidade fortalecidas, indicador de envio na lista de conversas e gerenciamento completo do cache local.',
       ),
     ];
 
@@ -392,6 +394,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
   Future<void> _openBlockedContactsSheet(List<String> blockedUids) async {
     final myUid = ref.read(firebaseAuthProvider).currentUser?.uid ?? '';
+    final firestore = ref.read(firebaseFirestoreProvider);
+    final peerFutures = <String, Future<AppUser?>>{};
+    Future<AppUser?> loadBlockedUser(String uid) => peerFutures.putIfAbsent(
+          uid,
+          () async {
+            try {
+              final snap = await firestore
+                  .collection(AppConstants.usersCollection)
+                  .doc(uid)
+                  .get()
+                  .timeout(const Duration(seconds: 5));
+              return snap.exists ? AppUser.fromFirestore(snap) : null;
+            } catch (_) {
+              return null;
+            }
+          },
+        );
+
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -435,55 +455,60 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                         itemBuilder: (context, index) {
                           final blockedUid = currentBlocked[index];
                           final contact = contactsByUid[blockedUid];
-                          final peer = sheetRef
-                              .watch(peerUserProfileProvider(blockedUid))
-                              .value;
-                          final label = contact?.effectiveName ??
-                              peer?.displayName ??
-                              'Usuário Zapi';
-                          final sub = (peer?.username.isNotEmpty ?? false)
-                              ? '@${peer!.username}'
-                              : ((contact?.username.isNotEmpty ?? false)
-                                  ? '@${contact!.username}'
-                                  : '');
-                          return ListTile(
-                            leading: ZapiAvatar(
-                              displayName: label,
-                              photoBase64:
-                                  peer?.photoBase64 ?? contact?.photoBase64,
-                              photoUrl: peer?.photoUrl ?? contact?.photoUrl,
-                              radius: 20,
-                            ),
-                            title: Text(label),
-                            subtitle: sub.isNotEmpty ? Text(sub) : null,
-                            trailing: TextButton(
-                              onPressed: myUid.isEmpty
-                                  ? null
-                                  : () async {
-                                      try {
-                                        await sheetRef
-                                            .read(chatsRepositoryProvider)
-                                            .setUserBlocked(
-                                              currentUid: myUid,
-                                              peerUid: blockedUid,
-                                              chatId: ChatIdHelper
-                                                  .buildDirectChatId(
-                                                myUid,
-                                                blockedUid,
-                                              ),
-                                              blocked: false,
-                                            );
-                                      } on AppException catch (e) {
-                                        if (sheetCtx.mounted) {
-                                          ZapiToast.showError(
-                                            sheetCtx,
-                                            e.message,
-                                          );
-                                        }
-                                      }
-                                    },
-                              child: const Text('Desbloquear'),
-                            ),
+                          return FutureBuilder<AppUser?>(
+                            future: contact != null
+                                ? null
+                                : loadBlockedUser(blockedUid),
+                            builder: (context, snap) {
+                              final peer = snap.data;
+                              final label = contact?.effectiveName ??
+                                  peer?.displayName ??
+                                  'Usuário Zapi';
+                              final sub = (peer?.username.isNotEmpty ?? false)
+                                  ? '@${peer!.username}'
+                                  : ((contact?.username.isNotEmpty ?? false)
+                                      ? '@${contact!.username}'
+                                      : '');
+                              return ListTile(
+                                leading: ZapiAvatar(
+                                  displayName: label,
+                                  photoBase64:
+                                      peer?.photoBase64 ?? contact?.photoBase64,
+                                  photoUrl: peer?.photoUrl ?? contact?.photoUrl,
+                                  radius: 20,
+                                ),
+                                title: Text(label),
+                                subtitle: sub.isNotEmpty ? Text(sub) : null,
+                                trailing: TextButton(
+                                  onPressed: myUid.isEmpty
+                                      ? null
+                                      : () async {
+                                          try {
+                                            await sheetRef
+                                                .read(chatsRepositoryProvider)
+                                                .setUserBlocked(
+                                                  currentUid: myUid,
+                                                  peerUid: blockedUid,
+                                                  chatId: ChatIdHelper
+                                                      .buildDirectChatId(
+                                                    myUid,
+                                                    blockedUid,
+                                                  ),
+                                                  blocked: false,
+                                                );
+                                          } on AppException catch (e) {
+                                            if (sheetCtx.mounted) {
+                                              ZapiToast.showError(
+                                                sheetCtx,
+                                                e.message,
+                                              );
+                                            }
+                                          }
+                                        },
+                                  child: const Text('Desbloquear'),
+                                ),
+                              );
+                            },
                           );
                         },
                       ),
@@ -580,7 +605,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                             ),
                             onTap: () {
                               Navigator.pop(sheetCtx);
-                              context.push('/chat/${thread.chatId}');
+                              context.push('/chats/${thread.chatId}');
                             },
                           );
                         },
@@ -720,7 +745,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   Future<void> _openChangePasswordDialog() async {
     final result = await showDialog<({String current, String next})>(
       context: context,
-      builder: (_) => _ChangePasswordDialog(
+      builder: (_) => SettingsChangePasswordDialog(
         onForgotPassword: _sendResetLinkToMyEmail,
       ),
     );
@@ -731,6 +756,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             currentPassword: result.current,
             newPassword: result.next,
           );
+      if (!mounted) return;
+      ZapiToast.showInfo(context, 'Senha atualizada com sucesso.');
     } on AppException catch (e) {
       if (!mounted) return;
       ZapiToast.showError(context, e.message);
@@ -808,7 +835,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   Future<void> _confirmDeleteAccount() async {
     final confirmedPassword = await showDialog<String>(
       context: context,
-      builder: (_) => const _DeleteAccountDialog(),
+      builder: (_) => const SettingsDeleteAccountDialog(),
     );
 
     if (confirmedPassword == null || confirmedPassword.isEmpty) return;
@@ -1562,214 +1589,6 @@ class _SectionTitle extends StatelessWidget {
           color: color,
         ),
       ),
-    );
-  }
-}
-
-class _ChangePasswordDialog extends StatefulWidget {
-  const _ChangePasswordDialog({required this.onForgotPassword});
-
-  final Future<void> Function() onForgotPassword;
-
-  @override
-  State<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
-}
-
-class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
-  final _formKey = GlobalKey<FormState>();
-  final _currentController = TextEditingController();
-  final _nextController = TextEditingController();
-  final _confirmController = TextEditingController();
-  bool _obscure = true;
-
-  @override
-  void dispose() {
-    _currentController.dispose();
-    _nextController.dispose();
-    _confirmController.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    if (_formKey.currentState?.validate() ?? false) {
-      Navigator.pop(
-        context,
-        (current: _currentController.text, next: _nextController.text),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Alterar senha'),
-      content: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: _currentController,
-                obscureText: _obscure,
-                textInputAction: TextInputAction.next,
-                decoration: InputDecoration(
-                  labelText: 'Senha atual',
-                  prefixIcon: const Icon(Icons.lock_rounded),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      _obscure
-                          ? Icons.visibility_rounded
-                          : Icons.visibility_off_rounded,
-                    ),
-                    onPressed: () => setState(() => _obscure = !_obscure),
-                  ),
-                ),
-                validator: (value) {
-                  if ((value ?? '').isEmpty) {
-                    return 'Informe sua senha atual.';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _nextController,
-                obscureText: _obscure,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
-                  labelText: 'Nova senha',
-                  prefixIcon: Icon(Icons.lock_reset_rounded),
-                ),
-                validator: Validators.validatePassword,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _confirmController,
-                obscureText: _obscure,
-                textInputAction: TextInputAction.done,
-                onFieldSubmitted: (_) => _submit(),
-                decoration: const InputDecoration(
-                  labelText: 'Confirmar nova senha',
-                  prefixIcon: Icon(Icons.lock_reset_rounded),
-                ),
-                validator: (value) {
-                  if ((value ?? '').isEmpty) {
-                    return 'Confirme a nova senha.';
-                  }
-                  if (value != _nextController.text) {
-                    return 'As senhas não coincidem.';
-                  }
-                  return null;
-                },
-              ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    widget.onForgotPassword();
-                  },
-                  child: const Text('Esqueci minha senha'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('Salvar nova senha'),
-        ),
-      ],
-    );
-  }
-}
-
-class _DeleteAccountDialog extends StatefulWidget {
-  const _DeleteAccountDialog();
-
-  @override
-  State<_DeleteAccountDialog> createState() => _DeleteAccountDialogState();
-}
-
-class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
-  final _formKey = GlobalKey<FormState>();
-  final _passwordController = TextEditingController();
-  bool _obscure = true;
-
-  @override
-  void dispose() {
-    _passwordController.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    if (_formKey.currentState?.validate() ?? false) {
-      Navigator.pop(context, _passwordController.text);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Excluir conta permanentemente'),
-      content: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Todos os seus dados (perfil, @usuário, ID e foto) serão apagados definitivamente. Digite sua senha atual para confirmar:',
-            ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _passwordController,
-              obscureText: _obscure,
-              textInputAction: TextInputAction.done,
-              onFieldSubmitted: (_) => _submit(),
-              decoration: InputDecoration(
-                labelText: 'Senha atual',
-                prefixIcon: const Icon(Icons.lock_rounded),
-                suffixIcon: IconButton(
-                  icon: Icon(
-                    _obscure
-                        ? Icons.visibility_rounded
-                        : Icons.visibility_off_rounded,
-                  ),
-                  onPressed: () => setState(() => _obscure = !_obscure),
-                ),
-              ),
-              validator: (value) {
-                if ((value ?? '').isEmpty) {
-                  return 'Informe sua senha atual.';
-                }
-                return null;
-              },
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
-            foregroundColor: Colors.white,
-          ),
-          onPressed: _submit,
-          child: const Text('Excluir conta'),
-        ),
-      ],
     );
   }
 }

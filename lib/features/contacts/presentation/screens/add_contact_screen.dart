@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/app_exceptions.dart';
 import '../../../../core/utils/chat_id_helper.dart';
+import '../../../../core/utils/public_id_helper.dart';
 import '../../../../core/utils/zapi_toast.dart';
 import '../../../../core/widgets/zapi_avatar.dart';
 import '../../../../core/widgets/zapi_mascot.dart';
@@ -14,7 +16,9 @@ import '../../../auth/presentation/providers/auth_providers.dart';
 import '../providers/contacts_providers.dart';
 
 class AddContactScreen extends ConsumerStatefulWidget {
-  const AddContactScreen({super.key});
+  const AddContactScreen({super.key, this.initialIdentifier});
+
+  final String? initialIdentifier;
 
   @override
   ConsumerState<AddContactScreen> createState() => _AddContactScreenState();
@@ -30,10 +34,41 @@ class _AddContactScreenState extends ConsumerState<AddContactScreen> {
   AppUser? _foundUser;
 
   @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialIdentifier?.trim() ?? '';
+    if (initial.isNotEmpty) {
+      final extracted = PublicIdHelper.extractSearchIdentifier(initial);
+      _searchController.text = extracted.isNotEmpty ? extracted : initial;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _search();
+        }
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
     _nicknameController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pasteAndSearch() async {
+    final data = await Clipboard.getData('text/plain');
+    final raw = data?.text ?? '';
+    if (!mounted) return;
+    final extracted = PublicIdHelper.extractSearchIdentifier(raw);
+    if (extracted.isEmpty) {
+      ZapiToast.showInfo(
+        context,
+        'Nenhum código ZP- ou @usuário encontrado na área de transferência.',
+      );
+      return;
+    }
+    _searchController.text = extracted;
+    await _search();
   }
 
   Future<void> _search() async {
@@ -120,6 +155,11 @@ class _AddContactScreenState extends ConsumerState<AddContactScreen> {
                     label: 'ID ou @usuário',
                     hint: 'ex: ZP-4K8M9P2X ou @ana.paula',
                     prefixIcon: Icons.person_search_rounded,
+                    suffixIcon: IconButton(
+                      tooltip: 'Colar código ou link',
+                      onPressed: (_searching || _saving) ? null : _pasteAndSearch,
+                      icon: const Icon(Icons.content_paste_go_rounded),
+                    ),
                     textInputAction: TextInputAction.search,
                     enabled: !_searching && !_saving,
                     onFieldSubmitted: (_) => _search(),

@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/utils/date_formatter.dart';
+import '../../../core/utils/rich_text_parser.dart';
 
 enum MessageStatus {
   sending,
@@ -19,14 +20,19 @@ class MessageTypes {
   static const String sticker = 'sticker';
   static const String file = 'file';
   static const String video = 'video';
+  static const String poll = 'poll';
 
   static String previewLabel({
     required String type,
     required String text,
     int? durationMs,
     String? fileName,
+    bool isViewOnce = false,
   }) {
-    final clean = text.trim();
+    if (isViewOnce) {
+      return 'Mensagem secreta';
+    }
+    final clean = RichTextParser.toPlainPreview(text).trim();
     switch (type) {
       case MessageTypes.image:
         if (clean.isNotEmpty) {
@@ -59,6 +65,12 @@ class MessageTypes {
         return 'Arquivo';
       case MessageTypes.sticker:
         return 'Figurinha';
+      case MessageTypes.poll:
+        if (clean.isNotEmpty) {
+          final short = clean.length > 80 ? '${clean.substring(0, 77)}...' : clean;
+          return 'Enquete: $short';
+        }
+        return 'Enquete';
       case MessageTypes.text:
       default:
         return clean.length > 120 ? '${clean.substring(0, 117)}...' : clean;
@@ -125,6 +137,11 @@ class ChatMessage {
     this.playedBy = const [],
     this.reactions = const {},
     this.isForwarded = false,
+    this.pollOptions = const [],
+    this.pollAllowMultiple = false,
+    this.pollVotes = const {},
+    this.isViewOnce = false,
+    this.openedBy = const [],
     this.localMediaPath,
     this.localThumbnailPath,
     this.isUploading = false,
@@ -161,6 +178,13 @@ class ChatMessage {
   final Map<String, String> reactions;
   final bool isForwarded;
 
+  // Enquetes interativas e mensagens secretas (visualização única)
+  final List<String> pollOptions;
+  final bool pollAllowMultiple;
+  final Map<String, List<int>> pollVotes;
+  final bool isViewOnce;
+  final List<String> openedBy;
+
   // Campos locais transitórios para envio otimista com progresso e retry
   final String? localMediaPath;
   final String? localThumbnailPath;
@@ -182,11 +206,36 @@ class ChatMessage {
   bool get isSticker => type == MessageTypes.sticker;
   bool get isFile => type == MessageTypes.file;
   bool get isVideo => type == MessageTypes.video;
+  bool get isPoll => type == MessageTypes.poll;
   bool get isText => type == MessageTypes.text;
 
   bool isHiddenFor(String uid) => deletedFor.contains(uid);
 
   bool wasPlayedBy(String uid) => uid.isNotEmpty && playedBy.contains(uid);
+
+  bool wasOpenedBy(String uid) => uid.isNotEmpty && openedBy.contains(uid);
+
+  bool hasVotedOption(String uid, int optionIndex) =>
+      uid.isNotEmpty && (pollVotes[uid]?.contains(optionIndex) ?? false);
+
+  int voteCountFor(int optionIndex) {
+    var count = 0;
+    for (final picks in pollVotes.values) {
+      if (picks.contains(optionIndex)) count++;
+    }
+    return count;
+  }
+
+  int get totalPollVotes {
+    var count = 0;
+    for (final picks in pollVotes.values) {
+      count += picks.length;
+    }
+    return count;
+  }
+
+  int get totalPollVoters =>
+      pollVotes.values.where((picks) => picks.isNotEmpty).length;
 
   String? reactionFor(String uid) => uid.isEmpty ? null : reactions[uid];
 
@@ -204,6 +253,7 @@ class ChatMessage {
         text: text,
         durationMs: durationMs,
         fileName: fileName,
+        isViewOnce: isViewOnce,
       );
 
   static MessageStatus _parseStatus(String? raw) {
@@ -245,6 +295,34 @@ class ChatMessage {
         ? rawPlayedBy.whereType<String>().toList()
         : const <String>[];
 
+    final rawOpenedBy = data['openedBy'];
+    final openedBy = rawOpenedBy is List
+        ? rawOpenedBy.whereType<String>().toList()
+        : const <String>[];
+
+    final rawPollOptions = data['pollOptions'];
+    final pollOptions = rawPollOptions is List
+        ? rawPollOptions.whereType<String>().toList()
+        : const <String>[];
+
+    final rawPollVotes = data['pollVotes'];
+    final pollVotes = <String, List<int>>{};
+    if (rawPollVotes is Map) {
+      rawPollVotes.forEach((key, value) {
+        if (key is String && key.isNotEmpty && value is List) {
+          final picks = value
+              .whereType<num>()
+              .map((n) => n.toInt())
+              .where((idx) => idx >= 0 && idx < pollOptions.length)
+              .toSet()
+              .toList();
+          if (picks.isNotEmpty) {
+            pollVotes[key] = picks;
+          }
+        }
+      });
+    }
+
     final rawReactions = data['reactions'];
     final reactions = <String, String>{};
     if (rawReactions is Map) {
@@ -284,6 +362,11 @@ class ChatMessage {
       playedBy: playedBy,
       reactions: reactions,
       isForwarded: (data['isForwarded'] as bool?) ?? false,
+      pollOptions: pollOptions,
+      pollAllowMultiple: (data['pollAllowMultiple'] as bool?) ?? false,
+      pollVotes: pollVotes,
+      isViewOnce: (data['isViewOnce'] as bool?) ?? false,
+      openedBy: openedBy,
     );
   }
 }

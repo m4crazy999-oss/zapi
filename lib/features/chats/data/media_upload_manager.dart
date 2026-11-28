@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/app_constants.dart';
@@ -36,6 +38,7 @@ class PendingMediaItem {
     this.fileName,
     this.replyTo,
     this.isForwarded = false,
+    this.isViewOnce = false,
     this.chatExists = false,
     this.progress = 0.0,
     this.isFailed = false,
@@ -61,6 +64,7 @@ class PendingMediaItem {
   final String? fileName;
   final ReplyQuote? replyTo;
   final bool isForwarded;
+  final bool isViewOnce;
   final bool chatExists;
   final double progress;
   final bool isFailed;
@@ -99,11 +103,112 @@ class PendingMediaItem {
       fileName: fileName,
       replyTo: replyTo,
       isForwarded: isForwarded,
+      isViewOnce: isViewOnce,
       chatExists: chatExists,
       progress: progress ?? this.progress,
       isFailed: isFailed ?? this.isFailed,
       isCanceled: isCanceled ?? this.isCanceled,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'chatId': chatId,
+      'type': type,
+      'sender': _userToJson(sender),
+      'recipient': _userToJson(recipient),
+      'text': text,
+      'clientCreatedAt': clientCreatedAt,
+      'localMediaPath': localMediaPath,
+      'localThumbnailPath': localThumbnailPath,
+      'thumbnailBase64': thumbnailBase64,
+      'width': width,
+      'height': height,
+      'durationMs': durationMs,
+      'sizeBytes': sizeBytes,
+      'mimeType': mimeType,
+      'fileName': fileName,
+      'replyTo': replyTo?.toMap(),
+      'isForwarded': isForwarded,
+      'isViewOnce': isViewOnce,
+      'chatExists': chatExists,
+      'isFailed': isFailed,
+      'errorMessage': errorMessage,
+    };
+  }
+
+  static PendingMediaItem? fromJson(Map<String, dynamic> map) {
+    final id = (map['id'] as String?) ?? '';
+    final chatId = (map['chatId'] as String?) ?? '';
+    final type = (map['type'] as String?) ?? '';
+    final localMediaPath = (map['localMediaPath'] as String?) ?? '';
+    final senderMap = map['sender'];
+    final recipientMap = map['recipient'];
+    if (id.isEmpty ||
+        chatId.isEmpty ||
+        type.isEmpty ||
+        localMediaPath.isEmpty ||
+        senderMap is! Map ||
+        recipientMap is! Map) {
+      return null;
+    }
+
+    final rawReply = map['replyTo'];
+    return PendingMediaItem(
+      id: id,
+      chatId: chatId,
+      type: type,
+      sender: _userFromJson(Map<String, dynamic>.from(senderMap)),
+      recipient: _userFromJson(Map<String, dynamic>.from(recipientMap)),
+      text: (map['text'] as String?) ?? '',
+      clientCreatedAt: (map['clientCreatedAt'] as num?)?.toInt() ??
+          DateTime.now().millisecondsSinceEpoch,
+      localMediaPath: localMediaPath,
+      localThumbnailPath: map['localThumbnailPath'] as String?,
+      thumbnailBase64: map['thumbnailBase64'] as String?,
+      width: (map['width'] as num?)?.toInt(),
+      height: (map['height'] as num?)?.toInt(),
+      durationMs: (map['durationMs'] as num?)?.toInt(),
+      sizeBytes: (map['sizeBytes'] as num?)?.toInt(),
+      mimeType: map['mimeType'] as String?,
+      fileName: map['fileName'] as String?,
+      replyTo: rawReply is Map
+          ? ReplyQuote.fromMap(Map<String, dynamic>.from(rawReply))
+          : null,
+      isForwarded: (map['isForwarded'] as bool?) ?? false,
+      isViewOnce: (map['isViewOnce'] as bool?) ?? false,
+      chatExists: (map['chatExists'] as bool?) ?? false,
+      progress: 0.0,
+      isFailed: (map['isFailed'] as bool?) ?? true,
+      isCanceled: false,
+      errorMessage: map['errorMessage'] as String?,
+    );
+  }
+
+  static Map<String, dynamic> _userToJson(AppUser u) {
+    return {
+      'uid': u.uid,
+      'displayName': u.displayName,
+      'username': u.username,
+      'publicId': u.publicId,
+      'about': u.about,
+      'bannerPreset': u.bannerPreset,
+      'photoUrl': u.photoUrl,
+    };
+  }
+
+  static AppUser _userFromJson(Map<String, dynamic> map) {
+    return AppUser(
+      uid: (map['uid'] as String?) ?? '',
+      displayName: (map['displayName'] as String?) ?? 'Usuário Zapi',
+      username: (map['username'] as String?) ?? '',
+      publicId: (map['publicId'] as String?) ?? '',
+      about: (map['about'] as String?) ?? AppConstants.defaultAbout,
+      bannerPreset:
+          (map['bannerPreset'] as String?) ?? AppConstants.defaultBannerPreset,
+      photoUrl: map['photoUrl'] as String?,
     );
   }
 
@@ -129,6 +234,7 @@ class PendingMediaItem {
       mimeType: mimeType,
       fileName: fileName,
       isForwarded: isForwarded,
+      isViewOnce: isViewOnce,
       localMediaPath: localMediaPath,
       localThumbnailPath: localThumbnailPath,
       isUploading: !isFailed,
@@ -142,6 +248,8 @@ class PendingMediaItem {
 class MediaUploadManager
     extends Notifier<Map<String, List<PendingMediaItem>>> {
   static const _uuid = Uuid();
+  bool _restored = false;
+  Future<void> _persistChain = Future<void>.value();
 
   @override
   Map<String, List<PendingMediaItem>> build() {
@@ -152,7 +260,86 @@ class MediaUploadManager
         unawaited(retryFailedUploads());
       }
     });
+    if (!_restored) {
+      _restored = true;
+      Future.microtask(_restorePersistedQueue);
+    }
     return const {};
+  }
+
+  Future<File> _queueFile() async {
+    final base = await getApplicationSupportDirectory();
+    return File(p.join(base.path, 'zapi_pending_uploads.json'));
+  }
+
+  Future<void> _restorePersistedQueue() async {
+    try {
+      final file = await _queueFile();
+      if (!await file.exists()) return;
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+
+      final restored = <String, List<PendingMediaItem>>{};
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        final item =
+            PendingMediaItem.fromJson(Map<String, dynamic>.from(entry));
+        if (item == null) continue;
+        if (!File(item.localMediaPath).existsSync()) continue;
+        final prepared = item.isFailed
+            ? item
+            : item.copyWith(
+                isFailed: true,
+                errorMessage: 'Envio interrompido. Toque para tentar de novo.',
+              );
+        final list = restored.putIfAbsent(prepared.chatId, () => []);
+        if (!list.any((e) => e.id == prepared.id)) {
+          list.add(prepared);
+        }
+      }
+
+      if (!ref.mounted || restored.isEmpty) return;
+      final merged = Map<String, List<PendingMediaItem>>.from(state);
+      for (final entry in restored.entries) {
+        final existing = List<PendingMediaItem>.from(merged[entry.key] ?? []);
+        for (final item in entry.value) {
+          if (!existing.any((e) => e.id == item.id)) {
+            existing.add(item);
+          }
+        }
+        merged[entry.key] = existing;
+      }
+      state = merged;
+
+      if (ref.read(presenceServiceProvider).isServerConnected) {
+        unawaited(retryFailedUploads());
+      }
+    } catch (_) {}
+  }
+
+  void _schedulePersist() {
+    final snapshot = <Map<String, dynamic>>[];
+    for (final list in state.values) {
+      for (final item in list) {
+        if (!item.isCanceled) {
+          snapshot.add(item.toJson());
+        }
+      }
+    }
+    _persistChain = _persistChain.then((_) async {
+      try {
+        final file = await _queueFile();
+        if (snapshot.isEmpty) {
+          if (await file.exists()) {
+            await file.delete();
+          }
+          return;
+        }
+        await file.writeAsString(jsonEncode(snapshot), flush: true);
+      } catch (_) {}
+    });
   }
 
   Future<void> retryFailedUploads() async {
@@ -181,6 +368,7 @@ class MediaUploadManager
     required List<({String sourcePath, String caption})> photos,
     ReplyQuote? replyTo,
     bool isForwarded = false,
+    bool isViewOnce = false,
     bool chatExists = false,
   }) async {
     var baseTimestamp = DateTime.now().millisecondsSinceEpoch;
@@ -199,6 +387,7 @@ class MediaUploadManager
         mimeType: 'image/jpeg',
         replyTo: replyTo,
         isForwarded: isForwarded,
+        isViewOnce: isViewOnce,
         chatExists: chatExists,
       );
       _upsertItem(item);
@@ -214,6 +403,7 @@ class MediaUploadManager
     required int durationMs,
     ReplyQuote? replyTo,
     bool isForwarded = false,
+    bool isViewOnce = false,
     bool chatExists = false,
   }) async {
     final file = File(filePath);
@@ -223,7 +413,7 @@ class MediaUploadManager
     if (sizeBytes > AppConstants.maxChatAudioBytes ||
         sizeBytes * 4 > AppConstants.maxFirestoreMediaBase64Chars * 3) {
       throw const AppException(
-        'O áudio ficou longo demais, grave um menor.',
+        'O áudio ficou longo demais (máx. 2 MB / 4 min), grave um menor.',
       );
     }
 
@@ -242,6 +432,7 @@ class MediaUploadManager
       mimeType: 'audio/mp4',
       replyTo: replyTo,
       isForwarded: isForwarded,
+      isViewOnce: isViewOnce,
       chatExists: chatExists,
     );
     _upsertItem(item);
@@ -258,6 +449,7 @@ class MediaUploadManager
     required int sizeBytes,
     ReplyQuote? replyTo,
     bool isForwarded = false,
+    bool isViewOnce = false,
     bool chatExists = false,
   }) async {
     if (sizeBytes <= 0) {
@@ -266,7 +458,7 @@ class MediaUploadManager
     if (sizeBytes > AppConstants.maxChatFileBytes ||
         sizeBytes * 4 > AppConstants.maxFirestoreMediaBase64Chars * 3) {
       throw const AppException(
-        'Esse arquivo é grande demais. O máximo permitido é cerca de 680 KB.',
+        'Esse arquivo é grande demais. O máximo permitido é 4 MB.',
       );
     }
 
@@ -285,6 +477,7 @@ class MediaUploadManager
       fileName: fileName,
       replyTo: replyTo,
       isForwarded: isForwarded,
+      isViewOnce: isViewOnce,
       chatExists: chatExists,
     );
     _upsertItem(item);
@@ -301,13 +494,14 @@ class MediaUploadManager
     String caption = '',
     ReplyQuote? replyTo,
     bool isForwarded = false,
+    bool isViewOnce = false,
     bool chatExists = false,
   }) async {
     if (sizeBytes <= 0 ||
         sizeBytes > AppConstants.maxChatVideoBytes ||
         sizeBytes * 4 > AppConstants.maxFirestoreMediaBase64Chars * 3) {
       throw const AppException(
-        'Esse vídeo ficou pesado demais. Corte um trecho menor.',
+        'Esse vídeo ficou pesado demais (máx. 3,5 MB). Corte um trecho menor.',
       );
     }
 
@@ -326,6 +520,7 @@ class MediaUploadManager
       mimeType: 'video/mp4',
       replyTo: replyTo,
       isForwarded: isForwarded,
+      isViewOnce: isViewOnce,
       chatExists: chatExists,
     );
     _upsertItem(item);
@@ -435,11 +630,10 @@ class MediaUploadManager
       if (processed.sizeBytes > AppConstants.maxChatImageBytes ||
           mainBase64.length > AppConstants.maxFirestoreMediaBase64Chars) {
         throw const AppException(
-          'A foto é muito grande, tente escolher outra.',
+          'A foto é muito grande (máx. 1,4 MB), tente escolher outra.',
         );
       }
 
-      // Salva no cache em disco para o remetente não precisar ler do Firestore depois.
       final cachedFile =
           await ref.read(mediaCacheServiceProvider).seedChatMediaBytes(
                 chatId: current.chatId,
@@ -479,6 +673,7 @@ class MediaUploadManager
             knownChatExists: current.chatExists,
             replyTo: current.replyTo,
             isForwarded: current.isForwarded,
+            isViewOnce: current.isViewOnce,
           );
 
       _removeItem(current.chatId, current.id);
@@ -512,7 +707,7 @@ class MediaUploadManager
       if (bytes.length > AppConstants.maxChatAudioBytes ||
           audioBase64.length > AppConstants.maxFirestoreMediaBase64Chars) {
         throw const AppException(
-          'O áudio ficou longo demais, grave um menor.',
+          'O áudio ficou longo demais (máx. 2 MB), grave um menor.',
         );
       }
 
@@ -548,6 +743,7 @@ class MediaUploadManager
             knownChatExists: current.chatExists,
             replyTo: current.replyTo,
             isForwarded: current.isForwarded,
+            isViewOnce: current.isViewOnce,
           );
 
       _removeItem(current.chatId, current.id);
@@ -580,7 +776,7 @@ class MediaUploadManager
       if (bytes.length > AppConstants.maxChatFileBytes ||
           b64.length > AppConstants.maxFirestoreMediaBase64Chars) {
         throw const AppException(
-          'Esse arquivo é grande demais. Escolha um arquivo menor.',
+          'Esse arquivo é grande demais. O máximo permitido é 4 MB.',
         );
       }
 
@@ -617,6 +813,7 @@ class MediaUploadManager
             knownChatExists: current.chatExists,
             replyTo: current.replyTo,
             isForwarded: current.isForwarded,
+            isViewOnce: current.isViewOnce,
           );
 
       _removeItem(current.chatId, current.id);
@@ -649,7 +846,7 @@ class MediaUploadManager
       if (bytes.length > AppConstants.maxChatVideoBytes ||
           b64.length > AppConstants.maxFirestoreMediaBase64Chars) {
         throw const AppException(
-          'Esse vídeo ficou pesado demais. Corte um trecho menor.',
+          'Esse vídeo ficou pesado demais (máx. 3,5 MB). Corte um trecho menor.',
         );
       }
 
@@ -686,6 +883,7 @@ class MediaUploadManager
             knownChatExists: current.chatExists,
             replyTo: current.replyTo,
             isForwarded: current.isForwarded,
+            isViewOnce: current.isViewOnce,
           );
 
       _removeItem(current.chatId, current.id);
@@ -729,6 +927,7 @@ class MediaUploadManager
       ...state,
       item.chatId: currentList,
     };
+    _schedulePersist();
   }
 
   void _removeItem(String chatId, String id) {
@@ -742,6 +941,7 @@ class MediaUploadManager
       nextMap[chatId] = currentList;
     }
     state = nextMap;
+    _schedulePersist();
   }
 }
 

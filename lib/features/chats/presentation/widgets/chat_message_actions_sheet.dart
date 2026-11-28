@@ -31,6 +31,10 @@ void showChatMessageActionsSheet({
   required VoidCallback onSaveFile,
   required VoidCallback onDeleteForMe,
   required VoidCallback onDeleteForEveryone,
+  bool isPinned = false,
+  VoidCallback? onTogglePin,
+  VoidCallback? onTranslateWithZapinho,
+  VoidCallback? onExplainWithZapinho,
 }) {
   unawaited(HapticFeedback.mediumImpact());
   final isMine = message.senderId == myUid;
@@ -135,14 +139,28 @@ void showChatMessageActionsSheet({
                   onReply();
                 },
               ),
-              ListTile(
-                leading: const Icon(Icons.forward_rounded),
-                title: const Text('Encaminhar'),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  onForward();
-                },
-              ),
+              if (!message.isViewOnce)
+                ListTile(
+                  leading: const Icon(Icons.forward_rounded),
+                  title: const Text('Encaminhar'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    onForward();
+                  },
+                ),
+              if (onTogglePin != null && !message.isViewOnce)
+                ListTile(
+                  leading: Icon(
+                    isPinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+                  ),
+                  title: Text(
+                    isPinned ? 'Desafixar do topo' : 'Fixar no topo',
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    onTogglePin();
+                  },
+                ),
               if (message.isSticker && (message.mediaId?.isNotEmpty ?? false))
                 ListTile(
                   leading: const Icon(Icons.star_rounded),
@@ -152,7 +170,7 @@ void showChatMessageActionsSheet({
                     onSaveSticker();
                   },
                 ),
-              if (message.isFile) ...[
+              if (message.isFile && !message.isViewOnce) ...[
                 ListTile(
                   leading: const Icon(Icons.open_in_new_rounded),
                   title: const Text('Abrir arquivo'),
@@ -170,7 +188,7 @@ void showChatMessageActionsSheet({
                   },
                 ),
               ],
-              if (message.text.trim().isNotEmpty)
+              if (message.text.trim().isNotEmpty && !message.isViewOnce) ...[
                 ListTile(
                   leading: const Icon(Icons.copy_rounded),
                   title: const Text('Copiar texto'),
@@ -180,6 +198,31 @@ void showChatMessageActionsSheet({
                     unawaited(HapticFeedback.selectionClick());
                   },
                 ),
+                if (onTranslateWithZapinho != null)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.translate_rounded,
+                      color: AppColors.emerald,
+                    ),
+                    title: const Text('Traduzir com Zapinho'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      onTranslateWithZapinho();
+                    },
+                  ),
+                if (onExplainWithZapinho != null)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.auto_awesome_rounded,
+                      color: AppColors.emerald,
+                    ),
+                    title: const Text('Explicar com Zapinho'),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      onExplainWithZapinho();
+                    },
+                  ),
+              ],
             ],
             ListTile(
               leading: const Icon(Icons.delete_rounded),

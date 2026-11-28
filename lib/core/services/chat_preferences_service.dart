@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../constants/app_constants.dart';
+import 'app_lock_service.dart';
 import 'notification_service.dart';
 
 class ChatPreferencesState {
@@ -27,6 +31,8 @@ class ChatPreferencesState {
     this.appLockEnabled = false,
     this.appLockPinHash,
     this.appLockUseDeviceBiometric = false,
+    this.appLockFailedAttempts = 0,
+    this.appLockLockoutUntilMs,
   });
 
   final bool isLoaded;
@@ -47,6 +53,8 @@ class ChatPreferencesState {
   final bool appLockEnabled;
   final String? appLockPinHash;
   final bool appLockUseDeviceBiometric;
+  final int appLockFailedAttempts;
+  final int? appLockLockoutUntilMs;
 
   bool isMuted(String chatId) => mutedChatIds.contains(chatId);
   bool isPinned(String chatId) => pinnedChatIds.contains(chatId);
@@ -83,6 +91,9 @@ class ChatPreferencesState {
     String? appLockPinHash,
     bool clearAppLockPin = false,
     bool? appLockUseDeviceBiometric,
+    int? appLockFailedAttempts,
+    int? appLockLockoutUntilMs,
+    bool clearAppLockLockout = false,
   }) {
     return ChatPreferencesState(
       isLoaded: isLoaded ?? this.isLoaded,
@@ -106,6 +117,11 @@ class ChatPreferencesState {
           clearAppLockPin ? null : (appLockPinHash ?? this.appLockPinHash),
       appLockUseDeviceBiometric:
           appLockUseDeviceBiometric ?? this.appLockUseDeviceBiometric,
+      appLockFailedAttempts:
+          appLockFailedAttempts ?? this.appLockFailedAttempts,
+      appLockLockoutUntilMs: clearAppLockLockout
+          ? null
+          : (appLockLockoutUntilMs ?? this.appLockLockoutUntilMs),
     );
   }
 }
@@ -113,12 +129,22 @@ class ChatPreferencesState {
 class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
   static const String _fileName = 'zapi_chat_preferences.json';
   bool _loaded = false;
+  Future<void>? _loadFuture;
+  FirebaseFirestore? _cloudFirestore;
+  String? _cloudUid;
+  Timer? _cloudSyncTimer;
 
   @override
   ChatPreferencesState build() {
+    ref.onDispose(() {
+      _cloudSyncTimer?.cancel();
+      _cloudSyncTimer = null;
+      _cloudFirestore = null;
+      _cloudUid = null;
+    });
     if (!_loaded) {
       _loaded = true;
-      _loadFromDisk();
+      _loadFuture = _loadFromDisk();
     }
     return const ChatPreferencesState();
   }
@@ -130,17 +156,38 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
 
   Future<void> _loadFromDisk() async {
     try {
+      final secureLock = await AppLockBridge.readSecureLockData();
       final file = await _prefsFile();
       if (!await file.exists()) {
         if (ref.mounted) {
-          state = state.copyWith(isLoaded: true);
+          state = state.copyWith(
+            isLoaded: true,
+            appLockEnabled: secureLock?['appLockEnabled'] == true,
+            appLockPinHash: secureLock?['appLockPinHash'] as String?,
+            appLockUseDeviceBiometric:
+                secureLock?['appLockUseDeviceBiometric'] == true,
+            appLockFailedAttempts:
+                (secureLock?['failedAttempts'] as num?)?.toInt() ?? 0,
+            appLockLockoutUntilMs:
+                (secureLock?['lockoutUntilEpochMs'] as num?)?.toInt(),
+          );
         }
         return;
       }
       final decoded = jsonDecode(await file.readAsString());
       if (decoded is! Map) {
         if (ref.mounted) {
-          state = state.copyWith(isLoaded: true);
+          state = state.copyWith(
+            isLoaded: true,
+            appLockEnabled: secureLock?['appLockEnabled'] == true,
+            appLockPinHash: secureLock?['appLockPinHash'] as String?,
+            appLockUseDeviceBiometric:
+                secureLock?['appLockUseDeviceBiometric'] == true,
+            appLockFailedAttempts:
+                (secureLock?['failedAttempts'] as num?)?.toInt() ?? 0,
+            appLockLockoutUntilMs:
+                (secureLock?['lockoutUntilEpochMs'] as num?)?.toInt(),
+          );
         }
         return;
       }
@@ -161,6 +208,22 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
       final rawLockEnabled = decoded['appLockEnabled'];
       final rawLockPinHash = decoded['appLockPinHash'];
       final rawLockBio = decoded['appLockUseDeviceBiometric'];
+
+      final hasLegacyPin =
+          rawLockEnabled == true && rawLockPinHash is String && rawLockPinHash.isNotEmpty;
+      final resolvedLockEnabled = secureLock != null
+          ? secureLock['appLockEnabled'] == true
+          : (rawLockEnabled is bool ? rawLockEnabled : false);
+      final resolvedPinHash = secureLock != null
+          ? (secureLock['appLockPinHash'] as String?)
+          : (rawLockPinHash is String ? rawLockPinHash : null);
+      final resolvedLockBio = secureLock != null
+          ? secureLock['appLockUseDeviceBiometric'] == true
+          : (rawLockBio is bool ? rawLockBio : false);
+      final resolvedFailedAttempts =
+          (secureLock?['failedAttempts'] as num?)?.toInt() ?? 0;
+      final resolvedLockoutUntilMs =
+          (secureLock?['lockoutUntilEpochMs'] as num?)?.toInt();
 
       final drafts = <String, String>{};
       if (rawDrafts is Map) {
@@ -214,21 +277,188 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
               (rawAutoDownload == 'wifi' || rawAutoDownload == 'never')
                   ? rawAutoDownload as String
                   : 'always',
-          appLockEnabled: rawLockEnabled is bool ? rawLockEnabled : false,
-          appLockPinHash: rawLockPinHash is String ? rawLockPinHash : null,
-          appLockUseDeviceBiometric: rawLockBio is bool ? rawLockBio : false,
+          appLockEnabled: resolvedLockEnabled,
+          appLockPinHash: resolvedPinHash,
+          appLockUseDeviceBiometric: resolvedLockBio,
+          appLockFailedAttempts: resolvedFailedAttempts,
+          appLockLockoutUntilMs: resolvedLockoutUntilMs,
         );
+        if (secureLock == null && hasLegacyPin) {
+          final migrated = await _saveSecureLock();
+          if (migrated) {
+            await _saveToDisk();
+          }
+        } else if (decoded.containsKey('appLockPinHash')) {
+          await _saveToDisk();
+        }
         await NotificationService.syncNativeSoundVibration(
           sound: nextSound,
           vibration: nextVibration,
           hidePreview: nextHidePreview,
         );
+        await NotificationService.syncNativeMutedChats(state.mutedChatIds);
       }
     } catch (_) {
       if (ref.mounted) {
         state = state.copyWith(isLoaded: true);
       }
     }
+  }
+
+  /// Sincroniza preferências portáteis (conversas silenciadas/fixadas/arquivadas,
+  /// notificações, fonte, envio com Enter e privacidade de status) com o Firestore
+  /// do próprio usuário, mantendo PIN, biometria e rascunhos restritos ao aparelho.
+  Future<void> syncWithCloud(FirebaseFirestore firestore, String uid) async {
+    if (uid.isEmpty) return;
+    _cloudFirestore = firestore;
+    _cloudUid = uid;
+    await (_loadFuture ?? Future<void>.value());
+    if (!ref.mounted || _cloudUid != uid) return;
+
+    try {
+      final docRef = firestore
+          .collection(AppConstants.usersCollection)
+          .doc(uid)
+          .collection(AppConstants.privateSubcollection)
+          .doc(AppConstants.privatePreferencesDoc);
+      final snap = await docRef.get().timeout(const Duration(seconds: 6));
+      if (!ref.mounted || _cloudUid != uid) return;
+
+      final data = snap.data();
+      if (!snap.exists || data == null) {
+        _scheduleCloudSync();
+        return;
+      }
+
+      final remoteMuted = data['mutedChatIds'] is List
+          ? (data['mutedChatIds'] as List).whereType<String>().toSet()
+          : state.mutedChatIds;
+      final remotePinned = data['pinnedChatIds'] is List
+          ? (data['pinnedChatIds'] as List).whereType<String>().toSet()
+          : state.pinnedChatIds;
+      final remoteArchived = data['archivedChatIds'] is List
+          ? (data['archivedChatIds'] as List).whereType<String>().toSet()
+          : state.archivedChatIds;
+      final remoteMutedStatus = data['mutedStatusUids'] is List
+          ? (data['mutedStatusUids'] as List).whereType<String>().toSet()
+          : state.mutedStatusUids;
+      final remoteCustomStatus = data['statusCustomUids'] is List
+          ? (data['statusCustomUids'] as List).whereType<String>().toSet()
+          : state.statusCustomUids;
+      final rawPrivacy = data['statusPrivacyMode'];
+      final remotePrivacy = rawPrivacy is String &&
+              (rawPrivacy == 'all' ||
+                  rawPrivacy == 'favorites' ||
+                  rawPrivacy == 'custom')
+          ? rawPrivacy
+          : state.statusPrivacyMode;
+      final remoteSound = data['notifSoundEnabled'] is bool
+          ? data['notifSoundEnabled'] as bool
+          : state.notifSoundEnabled;
+      final remoteVibration = data['notifVibrationEnabled'] is bool
+          ? data['notifVibrationEnabled'] as bool
+          : state.notifVibrationEnabled;
+      final remoteHidePreview = data['notifHidePreview'] is bool
+          ? data['notifHidePreview'] as bool
+          : state.notifHidePreview;
+      final rawFontSize = data['chatFontSize'];
+      final remoteFontSize = (rawFontSize == 'small' || rawFontSize == 'large')
+          ? rawFontSize as String
+          : (rawFontSize == 'medium' ? 'medium' : state.chatFontSize);
+      final remoteEnterToSend = data['enterToSend'] is bool
+          ? data['enterToSend'] as bool
+          : state.enterToSend;
+      final rawAutoDownload = data['autoDownloadMedia'];
+      final remoteAutoDownload =
+          (rawAutoDownload == 'wifi' || rawAutoDownload == 'never')
+              ? rawAutoDownload as String
+              : (rawAutoDownload == 'always'
+                  ? 'always'
+                  : state.autoDownloadMedia);
+
+      state = state.copyWith(
+        mutedChatIds: remoteMuted,
+        pinnedChatIds: remotePinned,
+        archivedChatIds: remoteArchived,
+        mutedStatusUids: remoteMutedStatus,
+        statusPrivacyMode: remotePrivacy,
+        statusCustomUids: remoteCustomStatus,
+        notifSoundEnabled: remoteSound,
+        notifVibrationEnabled: remoteVibration,
+        notifHidePreview: remoteHidePreview,
+        chatFontSize: remoteFontSize,
+        enterToSend: remoteEnterToSend,
+        autoDownloadMedia: remoteAutoDownload,
+      );
+      await _saveToDisk();
+      await NotificationService.syncNativeSoundVibration(
+        sound: remoteSound,
+        vibration: remoteVibration,
+        hidePreview: remoteHidePreview,
+      );
+      await NotificationService.syncNativeMutedChats(remoteMuted);
+    } catch (_) {}
+  }
+
+  void clearCloudBinding() {
+    _cloudSyncTimer?.cancel();
+    _cloudSyncTimer = null;
+    _cloudFirestore = null;
+    _cloudUid = null;
+  }
+
+  void _scheduleCloudSync() {
+    final firestore = _cloudFirestore;
+    final uid = _cloudUid;
+    if (firestore == null || uid == null || uid.isEmpty) return;
+
+    _cloudSyncTimer?.cancel();
+    _cloudSyncTimer = Timer(const Duration(milliseconds: 450), () {
+      unawaited(_pushCloudPreferences(firestore, uid));
+    });
+  }
+
+  Future<void> _pushCloudPreferences(
+    FirebaseFirestore firestore,
+    String uid,
+  ) async {
+    if (!ref.mounted || _cloudUid != uid) return;
+    try {
+      await firestore
+          .collection(AppConstants.usersCollection)
+          .doc(uid)
+          .collection(AppConstants.privateSubcollection)
+          .doc(AppConstants.privatePreferencesDoc)
+          .set({
+        'mutedChatIds': state.mutedChatIds.take(500).toList(),
+        'pinnedChatIds': state.pinnedChatIds.take(200).toList(),
+        'archivedChatIds': state.archivedChatIds.take(500).toList(),
+        'mutedStatusUids': state.mutedStatusUids.take(500).toList(),
+        'statusPrivacyMode': state.statusPrivacyMode,
+        'statusCustomUids': state.statusCustomUids.take(500).toList(),
+        'notifSoundEnabled': state.notifSoundEnabled,
+        'notifVibrationEnabled': state.notifVibrationEnabled,
+        'notifHidePreview': state.notifHidePreview,
+        'chatFontSize': state.chatFontSize,
+        'enterToSend': state.enterToSend,
+        'autoDownloadMedia': state.autoDownloadMedia,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {}
+  }
+
+  Future<bool> _saveSecureLock() async {
+    if (!state.appLockEnabled && (state.appLockPinHash?.isEmpty ?? true)) {
+      await AppLockBridge.clearSecureLockData();
+      return true;
+    }
+    return AppLockBridge.writeSecureLockData({
+      'appLockEnabled': state.appLockEnabled,
+      'appLockPinHash': state.appLockPinHash,
+      'appLockUseDeviceBiometric': state.appLockUseDeviceBiometric,
+      'failedAttempts': state.appLockFailedAttempts,
+      'lockoutUntilEpochMs': state.appLockLockoutUntilMs,
+    });
   }
 
   Future<void> _saveToDisk() async {
@@ -254,9 +484,11 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
           'chatFontSize': state.chatFontSize,
           'enterToSend': state.enterToSend,
           'autoDownloadMedia': state.autoDownloadMedia,
-          'appLockEnabled': state.appLockEnabled,
-          'appLockPinHash': state.appLockPinHash,
-          'appLockUseDeviceBiometric': state.appLockUseDeviceBiometric,
+          if (!Platform.isAndroid) ...{
+            'appLockEnabled': state.appLockEnabled,
+            'appLockPinHash': state.appLockPinHash,
+            'appLockUseDeviceBiometric': state.appLockUseDeviceBiometric,
+          },
         }),
         flush: true,
       );
@@ -273,6 +505,8 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
     }
     state = state.copyWith(mutedChatIds: next);
     await _saveToDisk();
+    _scheduleCloudSync();
+    await NotificationService.syncNativeMutedChats(next);
   }
 
   Future<void> setChatPinned(String chatId, bool pinned) async {
@@ -285,6 +519,7 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
     }
     state = state.copyWith(pinnedChatIds: next);
     await _saveToDisk();
+    _scheduleCloudSync();
   }
 
   Future<void> setChatArchived(String chatId, bool archived) async {
@@ -297,6 +532,7 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
     }
     state = state.copyWith(archivedChatIds: next);
     await _saveToDisk();
+    _scheduleCloudSync();
   }
 
   Future<void> setChatDraft(String chatId, String draft) async {
@@ -329,6 +565,7 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
     }
     state = state.copyWith(mutedStatusUids: next);
     await _saveToDisk();
+    _scheduleCloudSync();
   }
 
   Future<void> markStatusViewed(String statusId) async {
@@ -348,12 +585,14 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
       statusCustomUids: customUids ?? state.statusCustomUids,
     );
     await _saveToDisk();
+    _scheduleCloudSync();
   }
 
   Future<void> setNotificationSound(bool enabled) async {
     if (state.notifSoundEnabled == enabled) return;
     state = state.copyWith(notifSoundEnabled: enabled);
     await _saveToDisk();
+    _scheduleCloudSync();
     await NotificationService.syncNativeSoundVibration(
       sound: state.notifSoundEnabled,
       vibration: state.notifVibrationEnabled,
@@ -365,6 +604,7 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
     if (state.notifVibrationEnabled == enabled) return;
     state = state.copyWith(notifVibrationEnabled: enabled);
     await _saveToDisk();
+    _scheduleCloudSync();
     await NotificationService.syncNativeSoundVibration(
       sound: state.notifSoundEnabled,
       vibration: state.notifVibrationEnabled,
@@ -376,6 +616,7 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
     if (state.notifHidePreview == hidePreview) return;
     state = state.copyWith(notifHidePreview: hidePreview);
     await _saveToDisk();
+    _scheduleCloudSync();
     await NotificationService.syncNativeSoundVibration(
       sound: state.notifSoundEnabled,
       vibration: state.notifVibrationEnabled,
@@ -389,12 +630,14 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
     if (state.chatFontSize == normalized) return;
     state = state.copyWith(chatFontSize: normalized);
     await _saveToDisk();
+    _scheduleCloudSync();
   }
 
   Future<void> setEnterToSend(bool enabled) async {
     if (state.enterToSend == enabled) return;
     state = state.copyWith(enterToSend: enabled);
     await _saveToDisk();
+    _scheduleCloudSync();
   }
 
   Future<void> setAutoDownloadMedia(String mode) async {
@@ -403,6 +646,7 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
     if (state.autoDownloadMedia == normalized) return;
     state = state.copyWith(autoDownloadMedia: normalized);
     await _saveToDisk();
+    _scheduleCloudSync();
   }
 
   Future<void> enableAppLock({
@@ -414,14 +658,42 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
       appLockPinHash: pinHash,
       appLockUseDeviceBiometric:
           useDeviceBiometric ?? state.appLockUseDeviceBiometric,
+      appLockFailedAttempts: 0,
+      clearAppLockLockout: true,
     );
+    await _saveSecureLock();
     await _saveToDisk();
   }
 
   Future<void> setAppLockDeviceBiometric(bool enabled) async {
     if (state.appLockUseDeviceBiometric == enabled) return;
     state = state.copyWith(appLockUseDeviceBiometric: enabled);
+    await _saveSecureLock();
     await _saveToDisk();
+  }
+
+  Future<void> recordAppLockFailure({
+    required int attempts,
+    int? lockoutUntilMs,
+  }) async {
+    state = state.copyWith(
+      appLockFailedAttempts: attempts,
+      appLockLockoutUntilMs: lockoutUntilMs,
+      clearAppLockLockout: lockoutUntilMs == null,
+    );
+    await _saveSecureLock();
+  }
+
+  Future<void> clearAppLockFailures() async {
+    if (state.appLockFailedAttempts == 0 &&
+        state.appLockLockoutUntilMs == null) {
+      return;
+    }
+    state = state.copyWith(
+      appLockFailedAttempts: 0,
+      clearAppLockLockout: true,
+    );
+    await _saveSecureLock();
   }
 
   Future<void> disableAppLock() async {
@@ -429,7 +701,10 @@ class ChatPreferencesNotifier extends Notifier<ChatPreferencesState> {
       appLockEnabled: false,
       clearAppLockPin: true,
       appLockUseDeviceBiometric: false,
+      appLockFailedAttempts: 0,
+      clearAppLockLockout: true,
     );
+    await AppLockBridge.clearSecureLockData();
     await _saveToDisk();
   }
 }
